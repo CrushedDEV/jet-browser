@@ -1,0 +1,36 @@
+Jet — Copyright (c) 2026 CrushedDEV. Todos los derechos reservados. / All rights reserved.
+
+ESPAÑOL
+
+Este repositorio es público para que se pueda leer el código y proponer mejoras. No es software
+libre ni de código abierto.
+
+1. Puedes ver el código en GitHub, hacer un fork en GitHub y compilarlo y ejecutarlo en tu equipo
+   únicamente para preparar, probar y enviar contribuciones a este repositorio mediante pull requests.
+2. No puedes, sin permiso previo y por escrito del titular: usar este software o partes de él en
+   otros proyectos; distribuirlo, publicarlo o alojarlo en otro sitio, modificado o sin modificar;
+   publicar versiones derivadas o con otro nombre; venderlo, sublicenciarlo o usarlo con fines
+   comerciales; ni usar el nombre «Jet» ni su logotipo.
+3. Las contribuciones se rigen por CONTRIBUTING.md: al enviar una contribución concedes al titular
+   los derechos que allí se indican.
+4. Los componentes de terceros que se usan o descargan al compilar conservan sus propias licencias
+   (ver THIRD_PARTY_NOTICES.md); esta licencia no se aplica a ellos.
+5. El software se ofrece «tal cual», sin garantías de ningún tipo. El titular no responde de ningún
+   daño derivado de su uso.
+
+ENGLISH
+
+This repository is public so that the code can be read and improvements can be proposed. It is not
+free or open-source software.
+
+1. You may view the code on GitHub, fork it on GitHub, and build and run it on your own machine
+   solely to prepare, test and submit contributions to this repository via pull requests.
+2. Without the holder's prior written permission you may not: use this software or parts of it in
+   other projects; distribute, publish or host it elsewhere, modified or not; publish derived or
+   renamed versions; sell, sublicense or use it for commercial purposes; or use the "Jet" name or logo.
+3. Contributions are governed by CONTRIBUTING.md: by submitting a contribution you grant the holder
+   the rights described there.
+4. Third-party components used or downloaded at build time keep their own licenses (see
+   THIRD_PARTY_NOTICES.md); this license does not apply to them.
+5. The software is provided "as is", without warranty of any kind. The holder is not liable for any
+   damage arising from its use.

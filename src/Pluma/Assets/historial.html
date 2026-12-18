@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="jet.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Historial</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js"></script>
+<style>
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 28px 80px; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 20px 0 14px; background: var(--bg); }
+  header h1 { margin-right: auto; }
+  header .search { flex: 1 1 260px; max-width: 360px; }
+  header .search .inp { height: 34px; border-radius: 17px; background: var(--surface); }
+  .selbar {
+    position: sticky; top: 70px; z-index: 4; display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+    padding: 6px 6px 6px 14px; border: 1px solid var(--accent); border-radius: calc(var(--radius) + 4px); background: var(--surface);
+  }
+  .selbar span { flex: 1; font-size: 13px; }
+  .day { margin-top: 22px; }
+  .day h2 { margin: 0 0 8px 4px; color: var(--dim); font-size: 13px; font-weight: 600; }
+  .day h2::first-letter { text-transform: uppercase; }
+  .rows { background: var(--surface); border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px); overflow: hidden; }
+  .hrow { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 6px 0 14px; transition: background-color .12s; }
+  .hrow + .hrow { border-top: 1px solid var(--border); }
+  .hrow:hover { background: var(--hover); }
+  .hrow.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .hrow .tm { flex: none; width: 42px; color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .hrow .link { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; color: var(--text); }
+  .hrow .link:hover { text-decoration: none; }
+  .hrow .link:hover .t { text-decoration: underline; }
+  .hrow .ico { width: 24px; height: 24px; }
+  .hrow .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hrow .h { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 12.5px; }
+  .hrow .del { opacity: 0; }
+  .hrow:hover .del, .hrow:focus-within .del { opacity: 1; }
+  .sentinel { height: 1px; }
+  .loading { padding: 20px; color: var(--dim); text-align: center; font-size: 13px; }
+  @media (max-width: 560px) {
+    .wrap { padding: 0 12px 60px; }
+    .hrow .h { display: none; }
+    .selbar { top: 120px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Historial</h1>
+    <div id="tabs"></div>
+    <div class="search" id="searchbox">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      <input id="q" class="inp" type="search" placeholder="Buscar en el historial" aria-label="Buscar en el historial" spellcheck="false" autocomplete="off">
+    </div>
+    <button id="clear" class="btn" type="button">Borrar historial…</button>
+  </header>
+  <div class="selbar" id="selbar" hidden>
+    <span id="selcount"></span>
+    <button id="selcancel" class="btn ghost" type="button">Cancelar</button>
+    <button id="seldel" class="btn primary danger" type="button">Eliminar seleccionados</button>
+  </div>
+  <main id="hist" aria-live="polite"></main>
+  <div id="more" class="sentinel"></div>
+  <main id="closed" hidden></main>
+</div>
+<script>
+'use strict';
+const PAGE = 100;
+const list = $('#hist'), closedBox = $('#closed'), more = $('#more'), qInput = $('#q');
+const timeFmt = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
+const dayFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+const dayFmtY = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const rtf = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
+
+let q = '', before = 0, done = false, loading = false, gen = 0;
+let lastDay = '', lastRows = null;
+const seen = new Set();
+const selected = new Set();
+let view = location.hash === '#cerradas' ? 'cerradas' : 'historial';
+
+/* ---------- utilidades de fecha ---------- */
+function dayKey(d) { return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+function dayLabel(d) {
+  const now = new Date();
+  const a = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const b = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diff = Math.round((a - b) / 864e5);
+  if (diff === 0) return 'Hoy';
+  if (diff === 1) return 'Ayer';
+  return (d.getFullYear() === now.getFullYear() ? dayFmt : dayFmtY).format(d);
+}
+function ago(sec) {
+  const s = Math.round(sec - Date.now() / 1000);
+  const a = Math.abs(s);
+  if (a < 60) return 'ahora mismo';
+  if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
+  if (a < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+  return rtf.format(Math.round(s / 86400), 'day');
+}
+
+/* ---------- historial ---------- */
+function rowFor(it) {
+  const d = new Date(it.last * 1000);
+  const title = it.title || hostOf(it.url);
+  const r = el('div', { class: 'hrow' });
+  const cb = el('input', { type: 'checkbox', 'aria-label': 'Seleccionar ' + title });
+  cb.addEventListener('change', () => {
+    if (cb.checked) selected.add(it.url); else selected.delete(it.url);
+    r.classList.toggle('sel', cb.checked);
+    updSel();
+  });
+  r.append(cb,
+    el('time', { class: 'tm', dateTime: d.toISOString(), text: timeFmt.format(d) }),
+    el('a', { class: 'link', href: it.url, title: it.url + (it.visits > 1 ? ' · ' + it.visits + ' visitas' : '') },
+      favicon(it.url), el('span', { class: 't', text: title }), el('span', { class: 'h', text: hostOf(it.url) })),
+    el('button', { type: 'button', class: 'icon-btn danger del', html: ICON.x, title: 'Eliminar', 'aria-label': 'Eliminar ' + title + ' del historial', onclick: () => del([it.url]) }));
+  r._url = it.url;
+  return r;
+}
+
+function append(items) {
+  const frag = document.createDocumentFragment();
+  for (const it of items) {
+    if (!it || !it.url || seen.has(it.url)) continue;
+    seen.add(it.url);
+    const d = new Date(it.last * 1000);
+    const k = dayKey(d);
+    if (k !== lastDay) {
+      lastDay = k;
+      lastRows = el('div', { class: 'rows' });
+      frag.append(el('section', { class: 'day' }, el('h2', { text: dayLabel(d) }), lastRows));
+    }
+    lastRows.append(rowFor(it));
+  }
+  list.append(frag);
+}
+
+async function loadMore() {
+  if (loading || done || view !== 'historial') return;
+  loading = true;
+  const g = gen;
+  let items = [];
+  try { items = (await api('history.query', { q, before, limit: PAGE })) || []; }
+  catch (e) { if (g === gen) { done = true; toast('No se pudo cargar el historial'); } }
+  if (g !== gen) return;
+  loading = false;
+  if (items.length < PAGE) done = true;
+  append(items);
+  if (items.length) before = items[items.length - 1].last;
+  if (!list.firstChild) list.append(el('div', { class: 'empty', text: q ? 'No hay resultados para «' + q + '».' : 'Tu historial está vacío.' }));
+  // si la página no llena la pantalla, sigue cargando
+  if (!done) requestAnimationFrame(() => { if (more.getBoundingClientRect().top < innerHeight + 600) loadMore(); });
+}
+
+function reset() {
+  gen++;
+  before = 0; done = false; loading = false;
+  lastDay = ''; lastRows = null;
+  seen.clear(); selected.clear(); updSel();
+  list.replaceChildren();
+  loadMore();
+}
+
+new IntersectionObserver((en) => { if (en[0].isIntersecting) loadMore(); }, { rootMargin: '600px 0px' }).observe(more);
+
+async function del(urls) {
+  try { await api('history.delete', { urls }); }
+  catch (e) { toast('No se pudo eliminar: ' + e.message); return; }
+  const set = new Set(urls);
+  for (const r of $$('.hrow', list)) {
+    if (!set.has(r._url)) continue;
+    const rows = r.parentNode;
+    r.remove();
+    if (!rows.firstChild) { if (rows === lastRows) { lastRows = null; lastDay = ''; } rows.parentNode.remove(); }
+  }
+  for (const u of urls) { selected.delete(u); seen.delete(u); }
+  updSel();
+  toast(urls.length === 1 ? 'Eliminado del historial' : urls.length + ' entradas eliminadas');
+  if (!list.firstChild) list.append(el('div', { class: 'empty', text: 'Tu historial está vacío.' }));
+}
+
+function updSel() {
+  const n = selected.size;
+  $('#selbar').hidden = n === 0;
+  $('#selcount').textContent = n === 1 ? '1 seleccionado' : n + ' seleccionados';
+}
+$('#selcancel').addEventListener('click', () => {
+  selected.clear();
+  for (const r of $$('.hrow.sel', list)) { r.classList.remove('sel'); r.querySelector('input').checked = false; }
+  updSel();
+});
+$('#seldel').addEventListener('click', () => { if (selected.size) del([...selected]); });
+
+qInput.addEventListener('input', debounce(() => { q = qInput.value.trim(); reset(); }, 250));
+
+$('#clear').addEventListener('click', async () => {
+  const RANGES = [['hora', 'Última hora'], ['dia', 'Últimas 24 horas'], ['semana', 'Últimos 7 días'], ['todo', 'Todo']];
+  const radios = RANGES.map(([v], i) => el('input', { type: 'radio', name: 'rango', value: v, checked: i === 0 }));
+  const ok = await dialog({
+    title: 'Borrar historial',
+    body: el('div', { class: 'checks', role: 'radiogroup', 'aria-label': 'Intervalo' }, RANGES.map((r, i) => el('label', { class: 'check' }, radios[i], r[1]))),
+    ok: 'Borrar', danger: true,
+  });
+  if (!ok) return;
+  const range = radios.find((r) => r.checked).value;
+  try { await api('history.clear', { range }); toast('Historial borrado'); reset(); }
+  catch (e) { toast('No se pudo borrar: ' + e.message); }
+});
+
+/* ---------- cerradas recientemente ---------- */
+async function loadClosed() {
+  closedBox.replaceChildren(el('div', { class: 'loading', text: 'Cargando…' }));
+  let items = [];
+  try { items = (await api('closed.list')) || []; } catch { /* vacío */ }
+  if (!items.length) { closedBox.replaceChildren(el('div', { class: 'empty', text: 'No hay pestañas cerradas recientemente.' })); return; }
+  const rows = el('div', { class: 'rows' }, items.map((it) => {
+    const title = it.title || hostOf(it.url);
+    return el('div', { class: 'hrow' },
+      el('a', { class: 'link', href: it.url, title: 'Reabrir ' + it.url, onclick: (e) => { e.preventDefault(); api('open', { url: it.url, newTab: true }).catch((er) => toast(er.message)); } },
+        favicon(it.url), el('span', { class: 't', text: title }), el('span', { class: 'h', text: hostOf(it.url) })),
+      el('span', { class: 'h', style: 'padding-right:10px', text: it.closed ? ago(it.closed) : '' }));
+  }));
+  closedBox.replaceChildren(el('section', { class: 'day' }, el('h2', { text: 'Pestañas cerradas y archivadas' }), rows));
+}
+
+/* ---------- pestañas de vista ---------- */
+const tabs = seg([['historial', 'Historial'], ['cerradas', 'Cerradas recientemente']], view, setView, 'Vista');
+$('#tabs').append(tabs);
+function setView(v) {
+  view = v;
+  const h = v === 'historial';
+  list.hidden = !h; more.hidden = !h; $('#searchbox').hidden = !h; $('#clear').hidden = !h;
+  closedBox.hidden = h;
+  if (!h) { selected.clear(); updSel(); for (const r of $$('.hrow.sel', list)) { r.classList.remove('sel'); r.querySelector('input').checked = false; } loadClosed(); }
+  else if (!list.firstChild) reset();
+  history.replaceState(null, '', h ? location.pathname : '#cerradas');
+}
+setView(view);
+</script>
+</body>
+</html>

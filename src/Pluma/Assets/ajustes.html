@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="jet.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Ajustes</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js"></script>
+<style>
+  body { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-height: 100vh; }
+  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 12px; border-right: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 2px 12px 18px; font-size: 18px; font-weight: 600; }
+  .brand i { width: 22px; height: 22px; border-radius: 7px; background: var(--accent); display: grid; place-items: center; color: #fff; font: 600 13px/1 var(--font); font-style: normal; }
+  nav a {
+    display: block; padding: 7px 12px; border-radius: var(--radius); color: var(--dim); font-size: 13.5px;
+    transition: background-color .12s, color .12s;
+  }
+  nav a:hover { background: var(--hover); color: var(--text); text-decoration: none; }
+  nav a[aria-current=true] { background: var(--hover); color: var(--text); font-weight: 500; }
+  nav a.nohit { display: none; }
+
+  main { width: 100%; max-width: 820px; padding: 0 40px 120px; }
+  .top { position: sticky; top: 0; z-index: 5; padding: 20px 0 12px; background: var(--bg); }
+  .top .inp { height: 38px; border-radius: 19px; font-size: 14px; background: var(--surface); }
+  section { margin-top: 26px; scroll-margin-top: 76px; }
+  section h2 { padding-left: 2px; }
+  .nohit { display: none !important; }
+  .searching .sub, .searching .help { display: none; }
+  .noresults { padding: 60px 0; color: var(--dim); text-align: center; }
+  .sub { margin: 18px 0 8px 2px; color: var(--dim); font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+  .w-md { width: 260px; }
+  .w-sm { width: 140px; }
+  .help { color: var(--dim); font-size: 12.5px; }
+
+  /* temas */
+  .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
+  .tcard, .preset {
+    display: flex; flex-direction: column; gap: 7px; padding: 8px; border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 2px); background: var(--bg); color: var(--text);
+    font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; transition: border-color .12s;
+  }
+  .tcard:hover, .preset:hover { border-color: var(--dim); }
+  .tcard[aria-checked=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .tprev { position: relative; display: block; height: 52px; border-radius: 6px; overflow: hidden; }
+  .tprev i { position: absolute; display: block; }
+  .tprev .tt { left: 7px; top: 5px; width: 38px; height: 10px; border-radius: 4px 4px 0 0; }
+  .tprev .tb { left: 0; right: 0; top: 15px; height: 15px; }
+  .tprev .tl { left: 8px; top: 20px; width: 48%; height: 5px; border-radius: 3px; opacity: .55; }
+  .tprev .td { right: 8px; top: 19px; width: 7px; height: 7px; border-radius: 50%; }
+  .customs { display: flex; flex-wrap: wrap; gap: 14px 18px; padding-top: 4px; }
+  .cfield { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); cursor: pointer; }
+  .swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sw { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+  .sw[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+
+  /* diseños rápidos */
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .preset b { font-weight: 500; font-size: 13px; }
+  .preset small { color: var(--dim); margin-top: -4px; }
+  .pv { position: relative; display: block; height: 44px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); overflow: hidden; }
+  .pv i { position: absolute; display: block; background: var(--surface-2); }
+  .pv-brave i:nth-child(1) { left: 0; right: 0; top: 0; height: 9px; background: var(--border); }
+  .pv-brave i:nth-child(2) { left: 0; right: 0; top: 9px; height: 9px; }
+  .pv-vertical i:nth-child(1) { left: 0; top: 0; bottom: 0; width: 24px; background: var(--border); }
+  .pv-vertical i:nth-child(2) { left: 24px; right: 0; top: 0; height: 9px; }
+  .pv-minimal i:nth-child(1) { left: 0; right: 0; top: 0; height: 7px; background: var(--border); }
+  .pv-arc i:nth-child(1) { left: 0; top: 0; bottom: 0; width: 30px; background: var(--border); }
+  .pv-arc i:nth-child(2) { left: 5px; top: 6px; width: 20px; height: 5px; border-radius: 2px; background: var(--accent); }
+  .pv i:nth-child(3) { display: none; }
+
+  /* barra de herramientas */
+  .tb { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .tbi { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 6px; background: var(--bg); }
+  .tbi + .tbi { border-top: 1px solid var(--border); }
+  .tbi .name { flex: 1; font-size: 13px; }
+  .tbi.off .name { color: var(--dim); }
+  .tbi .grip { display: grid; place-items: center; width: 18px; color: var(--dim); cursor: grab; }
+  .tbi.off .grip { visibility: hidden; }
+  .tbi .grip svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-linecap: round; }
+  .tbi.drag { opacity: .45; }
+  .tbi .switch { margin-left: 8px; }
+
+  /* listas editables */
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .li { display: flex; align-items: center; gap: 8px; }
+  .li .inp { flex: 1; }
+  .li .inp.short { flex: 0 0 110px; text-transform: uppercase; letter-spacing: 1px; }
+  .li .sel { flex: 1; }
+  .li .chk { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--dim); white-space: nowrap; }
+  .add { align-self: flex-start; color: var(--accent); padding: 0 8px; }
+  .chipbox { display: flex; flex-direction: column; gap: 10px; }
+  .chipadd { display: flex; gap: 8px; }
+  .chipadd .inp { flex: 1; max-width: 300px; }
+
+  /* buscador */
+  label.row { cursor: pointer; }
+
+  /* sitios */
+  details.row.site { display: block; padding: 0; min-height: 0; }
+  .site summary { display: flex; align-items: center; gap: 12px; padding: 12px 18px; cursor: pointer; list-style: none; }
+  .site summary::-webkit-details-marker { display: none; }
+  .site summary .txt { flex: 1; min-width: 0; }
+  .site summary .txt b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .site summary .txt small { display: block; color: var(--dim); }
+  .site summary .chev { display: grid; color: var(--dim); transition: transform .12s; }
+  .site summary .chev svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+  .site[open] summary .chev { transform: rotate(90deg); }
+  .sbody { display: flex; flex-direction: column; gap: 14px; padding: 4px 18px 18px 58px; }
+  .perms { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 18px; }
+  .perm, .flag { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+  .flags { display: flex; gap: 24px; flex-wrap: wrap; }
+  .bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  .bar .grow { flex: 1; }
+  textarea.rules, .sbody textarea { width: 100%; }
+
+  /* atajos */
+  .kbd-btn {
+    display: inline-flex; align-items: center; gap: 3px; min-width: 120px; height: 30px; justify-content: center; padding: 0 10px;
+    border: 1px dashed transparent; border-radius: var(--radius); background: transparent; color: var(--text);
+    font: inherit; font-size: 13px; cursor: pointer; transition: background-color .12s, border-color .12s;
+  }
+  .kbd-btn:hover { background: var(--hover); }
+  .kbd-btn.none { color: var(--dim); }
+  .kbd-btn.rec { border-color: var(--accent); color: var(--accent); }
+
+  /* lector */
+  .rprev { margin: 0 auto; padding: 16px 0 4px; color: var(--text); line-height: 1.65; transition: font-size .12s; }
+
+  pre.fmt { margin: 8px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow: auto; color: var(--dim); }
+  details.help summary { cursor: pointer; color: var(--accent); width: max-content; }
+  .about { display: flex; align-items: center; gap: 14px; }
+  .about i { width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 600 20px/1 var(--font); font-style: normal; }
+  .thumb { width: 56px; height: 34px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg) center/cover no-repeat; }
+
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; }
+    nav { position: sticky; z-index: 6; height: auto; display: flex; gap: 2px; padding: 8px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); background: var(--bg); }
+    nav a { white-space: nowrap; }
+    .brand { display: none; }
+    main { padding: 0 14px 80px; }
+    .top { position: static; }
+    .row { flex-wrap: wrap; }
+    .sbody { padding-left: 18px; }
+  }
+</style>
+</head>
+<body>
+<nav id="nav" aria-label="Secciones de ajustes"><div class="brand"><img src="jet.svg" width="22" height="22" alt="">Ajustes</div></nav>
+<main>
+  <div class="top">
+    <div class="search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      <input id="q" class="inp" type="search" placeholder="Buscar ajustes" aria-label="Buscar ajustes" spellcheck="false" autocomplete="off">
+    </div>
+  </div>
+  <div id="content"></div>
+  <p id="noresults" class="noresults" hidden>No hay ajustes que coincidan con la búsqueda.</p>
+</main>
+<script>
+'use strict';
+/* ======================= estado ======================= */
+let S = {};
+let THEMES = [], ACTIONS = [], SHORTCUTS = [], SITES = [], INFO = {};
+const binds = [];
+const bind = (fn) => { binds.push(fn); return fn; };
+const sync = () => { for (const f of binds) { try { f(); } catch (e) { console.error(e); } } };
+
+const get = (path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), S);
+function save(patch) {
+  Object.assign(S, patch);
+  sync();
+  return api('settings.set', { patch })
+    .then((ns) => { if (ns && typeof ns === 'object') { S = ns; sync(); } })
+    .catch((e) => toast('No se pudo guardar: ' + e.message));
+}
+function put(path, value) {
+  const [a, b] = path.split('.');
+  return save(b ? { [a]: { ...(S[a] || {}), [b]: value } } : { [a]: value });
+}
+onEvent('settings', (d) => { if (d && typeof d === 'object') { S = d; sync(); } });
+
+const focused = (n) => document.activeElement === n;
+const fixUrl = (v) => { v = (v || '').trim(); if (!v) return ''; return /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v; };
+const cleanHost = (v) => {
+  v = (v || '').trim().toLowerCase();
+  if (!v) return '';
+  try { return new URL(/^[a-z]+:\/\//.test(v) ? v : 'https://' + v).hostname.replace(/^www\./, ''); } catch { return ''; }
+};
+function redraw(box, nodes) {
+  const a = document.activeElement;
+  const fk = a && box.contains(a) && a.dataset ? a.dataset.fk : null;
+  box.replaceChildren(...nodes);
+  if (fk) { const f = box.querySelector('[data-fk="' + CSS.escape(fk) + '"]'); if (f && !f.disabled) f.focus(); }
+}
+
+/* ======================= constructores ======================= */
+function row(label, desc, ...ctl) {
+  return el('div', { class: 'row' },
+    el('div', { class: 'txt' }, el('b', { text: label }), desc != null && desc !== '' && el('small', {}, desc)),
+    ctl.length ? el('div', { class: 'ctl' }, ...ctl) : null);
+}
+function colRow(label, desc, ...body) {
+  return el('div', { class: 'row col' },
+    el('div', { class: 'txt' }, el('b', { text: label }), desc && el('small', {}, desc)), ...body);
+}
+const card = (...rows) => el('div', { class: 'card' }, ...rows);
+const sub = (t) => el('div', { class: 'sub', text: t });
+function showIf(node, fn) { bind(() => { node.hidden = !fn(); }); return node; }
+
+function togRow(key, label, desc, invert) {
+  const t = toggle(false, (v) => put(key, invert ? !v : v), label);
+  bind(() => t.set(invert ? !get(key) : !!get(key)));
+  return row(label, desc, t);
+}
+function segRow(key, label, desc, options) {
+  const s = seg(options, null, (v) => put(key, v), label);
+  bind(() => s.set(get(key) ?? options[0][0]));
+  return row(label, desc, s);
+}
+function selRow(key, label, desc, options) {
+  const s = el('select', { class: 'sel', 'aria-label': label }, options.map(([v, l]) => el('option', { value: String(v), text: l })));
+  s.addEventListener('change', () => { const o = options.find((x) => String(x[0]) === s.value); if (o) put(key, o[0]); });
+  bind(() => { s.value = String(get(key) ?? options[0][0]); if (s.selectedIndex < 0) s.selectedIndex = 0; });
+  return row(label, desc, s);
+}
+function textRow(key, label, desc, ph, extra) {
+  const i = el('input', { class: 'inp w-md', placeholder: ph, spellcheck: false, autocomplete: 'off', 'aria-label': label, list: extra });
+  const commit = debounce(() => put(key, i.value.trim()), 400);
+  i.addEventListener('input', commit);
+  bind(() => { if (!focused(i)) i.value = get(key) ?? ''; });
+  return row(label, desc, i);
+}
+function rangeRow(key, label, desc, min, max, step, unit, live) {
+  const out = el('output', { class: 'val' });
+  const r = el('input', { type: 'range', min, max, step, 'aria-label': label });
+  const commit = debounce(() => put(key, +r.value), 250);
+  r.addEventListener('input', () => { out.textContent = r.value + unit; if (live) live(+r.value); commit(); });
+  bind(() => { if (!focused(r)) { const v = get(key) ?? min; r.value = v; out.textContent = v + unit; } });
+  return row(label, desc, r, out);
+}
+function colorInput(get_, set_, label) {
+  const c = el('input', { type: 'color', 'aria-label': label });
+  c.addEventListener('input', debounce(() => set_(c.value), 200));
+  bind(() => { if (!focused(c)) c.value = get_() || '#767eff'; });
+  return c;
+}
+
+/* Lista editable genérica: o = { get, save(items), fields:[{k, ph, type, label, options, cls, clean}], blank, addLabel } */
+function listEditor(o) {
+  const box = el('div', { class: 'list' });
+  let items = [], sig = null;
+  const push = () => o.save(items);
+  const later = debounce(push, 400);
+  function field(f, it, i, j) {
+    const fk = 'f' + i + '-' + j;
+    if (f.type === 'check') {
+      return el('label', { class: 'chk' },
+        el('input', { type: 'checkbox', checked: !!it[f.k], dataset: { fk }, onchange: (e) => { it[f.k] = e.target.checked; push(); } }), f.label);
+    }
+    if (f.type === 'select') {
+      const s = el('select', { class: 'sel', 'aria-label': f.label, dataset: { fk } }, f.options().map(([v, l]) => el('option', { value: v, text: l })));
+      s.value = it[f.k] || '';
+      if (s.selectedIndex < 0) s.selectedIndex = 0;
+      it[f.k] = s.value;
+      s.addEventListener('change', () => { it[f.k] = s.value; push(); });
+      return s;
+    }
+    const inp = el('input', { class: 'inp' + (f.cls ? ' ' + f.cls : ''), placeholder: f.ph, value: it[f.k] || '', spellcheck: false, autocomplete: 'off', 'aria-label': f.label || f.ph, dataset: { fk } });
+    inp.addEventListener('input', () => {
+      if (f.clean) { const c = f.clean(inp.value); if (c !== inp.value) inp.value = c; }
+      it[f.k] = inp.value;
+      later();
+    });
+    return inp;
+  }
+  function draw() {
+    redraw(box, [
+      ...items.map((it, i) => el('div', { class: 'li' },
+        ...o.fields.map((f, j) => field(f, it, i, j)),
+        el('button', { type: 'button', class: 'icon-btn danger', html: ICON.x, 'aria-label': 'Quitar', title: 'Quitar', dataset: { fk: 'x' + i },
+          onclick: () => { later.cancel(); items.splice(i, 1); draw(); push(); } }))),
+      el('button', { type: 'button', class: 'btn ghost add', dataset: { fk: 'add' },
+        onclick: () => {
+          items.push({ ...o.blank });
+          draw();
+          const last = box.querySelectorAll('.li')[items.length - 1];
+          if (last) last.querySelector('input,select').focus();
+        } }, el('span', { class: 'i', html: ICON.plus }), o.addLabel),
+    ]);
+  }
+  bind(() => {
+    const v = o.get() || [];
+    const s = JSON.stringify(v);
+    if (s === sig) return;
+    sig = s;
+    if (box.contains(document.activeElement)) return;
+    items = v.map((x) => ({ ...x }));
+    draw();
+  });
+  return box;
+}
+
+function chipsEditor(key, ph) {
+  const chips = el('div', { class: 'chips' });
+  const inp = el('input', { class: 'inp', placeholder: ph, 'aria-label': ph, spellcheck: false, autocomplete: 'off' });
+  const form = el('form', { class: 'chipadd', onsubmit: (e) => {
+    e.preventDefault();
+    const h = cleanHost(inp.value);
+    if (!h) { toast('Escribe un dominio válido'); return; }
+    const cur = S[key] || [];
+    if (!cur.includes(h)) put(key, [...cur, h]);
+    inp.value = '';
+  } }, inp, el('button', { class: 'btn', text: 'Añadir' }));
+  bind(() => redraw(chips, (S[key] || []).map((h) => el('span', { class: 'chip' }, h,
+    el('button', { type: 'button', html: ICON.x, 'aria-label': 'Quitar ' + h, onclick: () => put(key, (S[key] || []).filter((x) => x !== h)) })))));
+  return el('div', { class: 'chipbox' }, chips, form);
+}
+
+/* ======================= secciones ======================= */
+const CUSTOM = [['frame', 'Marco'], ['toolbar', 'Barra'], ['omnibox', 'Dirección'], ['content', 'Fondo'], ['text', 'Texto']];
+const CUSTOM_DEF = { frame: '#18191d', toolbar: '#24252a', omnibox: '#2c2d33', content: '#18191d', text: '#eceef2' };
+const CT = () => ({ ...CUSTOM_DEF, ...(S.customTheme || {}) });
+const ACCENTS = [['#767eff', 'Índigo'], ['#4c8bf5', 'Azul'], ['#1fa37a', 'Verde'], ['#e5484d', 'Rojo'], ['#f76b15', 'Naranja'], ['#e0a100', 'Ámbar'], ['#d6409f', 'Rosa'], ['#8e4ec6', 'Violeta']];
+
+function themeCards() {
+  const list = THEMES.slice();
+  if (!list.some((t) => t.id === 'personalizado')) list.push({ id: 'personalizado', name: 'Personalizado' });
+  const box = el('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Tema' });
+  const cards = list.map((t) => {
+    const parts = { tt: el('i', { class: 'tt' }), tb: el('i', { class: 'tb' }), tl: el('i', { class: 'tl' }), td: el('i', { class: 'td' }) };
+    const prev = el('span', { class: 'tprev' }, parts.tt, parts.tb, parts.tl, parts.td);
+    const paint = (c) => {
+      prev.style.background = c.frame; parts.tt.style.background = c.toolbar; parts.tb.style.background = c.toolbar;
+      parts.tl.style.background = c.text; parts.td.style.background = c.accent;
+    };
+    const b = el('button', { type: 'button', class: 'tcard', role: 'radio', onclick: () => put('theme', t.id) }, prev, el('span', { text: t.name }));
+    b._id = t.id;
+    b._paint = t.id === 'personalizado' ? () => { const c = CT(); paint({ frame: c.frame, toolbar: c.toolbar, text: c.text, accent: S.accent || '#767eff' }); } : null;
+    if (t.colors) paint(t.colors);
+    return b;
+  });
+  box.append(...cards);
+  bind(() => { for (const b of cards) { b.setAttribute('aria-checked', String(b._id === S.theme)); if (b._paint) b._paint(); } });
+  return box;
+}
+
+function secApariencia() {
+  const customs = showIf(el('div', { class: 'customs' }, CUSTOM.map(([k, l]) =>
+    el('label', { class: 'cfield' }, colorInput(() => CT()[k], (v) => put('customTheme', { ...CT(), [k]: v }), l), l))),
+  () => S.theme === 'personalizado');
+
+  const swatches = ACCENTS.map(([c, n]) => el('button', { type: 'button', class: 'sw', style: { background: c }, 'aria-label': n, title: n, onclick: () => put('accent', c) }));
+  bind(() => { const a = (S.accent || '').toLowerCase(); swatches.forEach((b, i) => b.setAttribute('aria-pressed', String(ACCENTS[i][0] === a))); });
+  const accentCustom = colorInput(() => S.accent, (v) => put('accent', v), 'Color personalizado');
+
+  const PRESETS = [['brave', 'Brave', 'Pestañas arriba'], ['vertical', 'Vertical', 'Pestañas en el lateral'], ['minimal', 'Minimalista', 'Solo lo esencial'], ['arc', 'Arc', 'Barra lateral y compacto']];
+  const presets = el('div', { class: 'presets' }, PRESETS.map(([id, name, d]) =>
+    el('button', { type: 'button', class: 'preset', onclick: () => save({ layoutPreset: id }).then(() => toast('Diseño «' + name + '» aplicado')) },
+      el('span', { class: 'pv pv-' + id }, el('i'), el('i'), el('i')), el('b', { text: name }), el('small', { text: d }))));
+
+  const collapsed = showIf(togRow('verticalCollapsed', 'Contraer las pestañas verticales', 'Muestra solo los iconos; se despliegan al pasar el ratón'), () => (S.tabLayout || 'arriba') !== 'arriba');
+
+  const fonts = el('datalist', { id: 'fuentes' }, ['Segoe UI Variable Text', 'Segoe UI', 'Inter', 'Cascadia Code', 'Consolas', 'Arial', 'Verdana', 'Tahoma', 'Georgia'].map((f) => el('option', { value: f })));
+
+  return [
+    card(
+      colRow('Tema', 'Colores de la ventana y de las páginas de Jet', themeCards(), customs),
+      row('Color de acento', null, el('div', { class: 'swatches' }, swatches, accentCustom)),
+      togRow('dark', 'Modo oscuro en las webs', 'Oscurece las páginas que no tienen tema oscuro propio'),
+      togRow('adaptiveColor', 'Color de la barra según la web', 'Tiñe la barra con el color de cada página'),
+      togRow('mica', 'Efecto Mica', 'Deja ver el fondo de pantalla a través del marco (Windows 11)'),
+    ),
+    sub('Diseño'),
+    card(
+      colRow('Diseño rápido', 'Aplica de una vez una combinación de ajustes de diseño', presets),
+      segRow('tabLayout', 'Posición de las pestañas', null, [['arriba', 'Arriba'], ['izquierda', 'Izquierda'], ['derecha', 'Derecha']]),
+      collapsed,
+      togRow('compact', 'Modo compacto', 'Oculta la barra hasta acercar el ratón arriba'),
+      segRow('density', 'Densidad', null, [['compacta', 'Compacta'], ['normal', 'Normal'], ['amplia', 'Amplia']]),
+      rangeRow('radius', 'Redondez de las esquinas', null, 0, 16, 1, ' px'),
+      rangeRow('tabMaxWidth', 'Ancho máximo de las pestañas', null, 120, 320, 10, ' px'),
+      textRow('uiFont', 'Fuente de la interfaz', 'Déjalo vacío para usar la predeterminada', 'Predeterminada', 'fuentes'),
+      fonts,
+    ),
+  ];
+}
+
+const TB = [['atras', 'Atrás'], ['adelante', 'Adelante'], ['recargar', 'Recargar'], ['inicio', 'Inicio'], ['extensiones', 'Extensiones'], ['descargas', 'Descargas'], ['captura', 'Captura de pantalla'], ['dividir', 'Vista dividida'], ['panel', 'Panel lateral'], ['pip', 'Imagen en imagen'], ['notas', 'Notas'], ['paleta', 'Paleta de comandos'], ['oscuro', 'Modo oscuro']];
+const TBN = Object.fromEntries(TB);
+
+function toolbarEditor() {
+  const box = el('div', { class: 'tb' });
+  let dragId = null, sig = null;
+  function draw() {
+    const vis = (S.toolbar || []).filter((k) => TBN[k]);
+    const all = [...vis, ...TB.map((t) => t[0]).filter((k) => !vis.includes(k))];
+    redraw(box, all.map((k) => {
+      const on = vis.includes(k), i = vis.indexOf(k);
+      const t = toggle(on, (v) => { const nv = vis.filter((x) => x !== k); if (v) nv.push(k); put('toolbar', nv); }, TBN[k]);
+      t.input.dataset.fk = k + ':t';
+      const mv = (d) => { const nv = vis.slice(); [nv[i], nv[i + d]] = [nv[i + d], nv[i]]; put('toolbar', nv); };
+      const r = el('div', { class: 'tbi' + (on ? '' : ' off'), draggable: on },
+        el('span', { class: 'grip', html: ICON.grip }),
+        el('span', { class: 'name', text: TBN[k] }),
+        el('button', { type: 'button', class: 'icon-btn', html: ICON.up, 'aria-label': 'Subir ' + TBN[k], disabled: !on || i === 0, dataset: { fk: k + ':u' }, onclick: () => mv(-1) }),
+        el('button', { type: 'button', class: 'icon-btn', html: ICON.down, 'aria-label': 'Bajar ' + TBN[k], disabled: !on || i === vis.length - 1, dataset: { fk: k + ':d' }, onclick: () => mv(1) }),
+        t);
+      if (on) {
+        r.addEventListener('dragstart', (e) => { dragId = k; e.dataTransfer.effectAllowed = 'move'; r.classList.add('drag'); });
+        r.addEventListener('dragend', () => { dragId = null; r.classList.remove('drag'); });
+        r.addEventListener('dragover', (e) => { if (dragId && dragId !== k) e.preventDefault(); });
+        r.addEventListener('drop', (e) => {
+          e.preventDefault();
+          if (!dragId || dragId === k) return;
+          const rc = r.getBoundingClientRect();
+          const nv = vis.filter((x) => x !== dragId);
+          nv.splice(nv.indexOf(k) + (e.clientY > rc.top + rc.height / 2 ? 1 : 0), 0, dragId);
+          put('toolbar', nv);
+        });
+      }
+      return r;
+    }));
+  }
+  bind(() => { const s = JSON.stringify(S.toolbar || []); if (s !== sig) { sig = s; draw(); } });
+  return box;
+}
+
+function secBarra() {
+  return [card(
+    colRow('Botones de la barra', 'Activa, desactiva y ordena los botones. También puedes arrastrarlos.', toolbarEditor()),
+    segRow('bookmarksBar', 'Barra de marcadores', null, [['nunca', 'Nunca'], ['siempre', 'Siempre'], ['nueva', 'En pestaña nueva']]),
+    textRow('homeUrl', 'Página de inicio', 'Lo que abre el botón Inicio', 'Pestaña nueva'),
+  )];
+}
+
+async function pickImage() {
+  try {
+    const r = await api('ntp.pickImage');
+    if (r && r.ok && r.url) await save({ ntpImage: r.url, ntpBackground: 'imagen' });
+  } catch (e) { toast('No se pudo usar la imagen: ' + e.message); }
+}
+function secNueva() {
+  const thumb = el('span', { class: 'thumb' });
+  bind(() => { thumb.style.backgroundImage = S.ntpImage ? 'url("' + String(S.ntpImage).replace(/["\\]/g, '\\$&') + '")' : ''; });
+  return [card(
+    segRow('ntpBackground', 'Fondo', null, [['degradado', 'Degradado'], ['color', 'Color'], ['imagen', 'Imagen'], ['ninguno', 'Ninguno']]),
+    showIf(row('Color de fondo', null, colorInput(() => S.ntpColor || '#18191d', (v) => put('ntpColor', v), 'Color de fondo')), () => S.ntpBackground === 'color'),
+    showIf(row('Imagen de fondo', 'Se oscurece un poco para que el texto se lea bien', thumb, el('button', { type: 'button', class: 'btn', text: 'Elegir imagen…', onclick: pickImage })), () => S.ntpBackground === 'imagen'),
+    togRow('ntpClock', 'Reloj', null),
+    togRow('ntpStats', 'Estadísticas de bloqueo', 'Anuncios bloqueados, datos y tiempo ahorrados'),
+    togRow('ntpSearch', 'Barra de búsqueda', null),
+    togRow('ntpSites', 'Accesos directos', null),
+    showIf(segRow('ntpSitesMode', 'Qué accesos mostrar', 'Se muestran como máximo 8', [['frecuentes', 'Más visitados'], ['fijos', 'Fijos'], ['ambos', 'Ambos']]), () => S.ntpSites !== false),
+    colRow('Accesos directos fijos', null, listEditor({
+      get: () => S.speedDial,
+      save: (items) => put('speedDial', items.filter((x) => (x.url || '').trim()).map((x) => ({ title: (x.title || '').trim(), url: fixUrl(x.url) }))),
+      fields: [{ k: 'title', ph: 'Nombre' }, { k: 'url', ph: 'Dirección (ejemplo.com)' }],
+      blank: { title: '', url: '' },
+      addLabel: 'Añadir acceso directo',
+    })),
+  )];
+}
+
+function secPestanas() {
+  return [card(
+    togRow('restoreSession', 'Restaurar pestañas al abrir', 'Vuelve a abrir las pestañas de la última sesión'),
+    segRow('newTabPosition', 'Abrir pestañas nuevas', null, [['final', 'Al final'], ['junto', 'Junto a la actual']]),
+    togRow('treeTabs', 'Pestañas en árbol', 'Agrupa bajo cada pestaña las que se abren desde ella (con pestañas verticales)'),
+    togRow('hoverPreview', 'Vista previa al pasar el ratón', null),
+    selRow('autoCloseDays', 'Archivar pestañas sin usar', 'Se cierran solas y quedan en Historial › Cerradas recientemente', [[0, 'Nunca'], [1, 'Tras 1 día'], [3, 'Tras 3 días'], [7, 'Tras 7 días'], [14, 'Tras 14 días'], [30, 'Tras 30 días']]),
+  )];
+}
+
+function secBuscador() {
+  const ENGINES = [['brave', 'Brave Search', 'Privado e independiente'], ['google', 'Google', null], ['ddg', 'DuckDuckGo', 'No guarda tus búsquedas'], ['bing', 'Bing', null]];
+  return [el('div', { class: 'card', role: 'radiogroup', 'aria-label': 'Buscador predeterminado' }, ENGINES.map(([id, name, d]) => {
+    const r = el('input', { type: 'radio', name: 'engine', value: id, onchange: () => put('search', id) });
+    bind(() => { r.checked = (S.search || 'brave') === id; });
+    return el('label', { class: 'row' }, el('div', { class: 'txt' }, el('b', { text: name }), d && el('small', { text: d })), el('div', { class: 'ctl' }, r));
+  }))];
+}
+
+function secRendimiento() {
+  return [
+    card(
+      togRow('perfCodec', 'Vídeo eficiente en YouTube', 'Fuerza H.264 para decodificar por hardware: menos CPU y batería'),
+      selRow('perfYtQuality', 'Calidad máxima de vídeo', 'En YouTube y Twitch', [[0, 'Automática'], [1080, '1080p'], [720, '720p'], [480, '480p']]),
+      togRow('perfNoAutoplay', 'Bloquear la reproducción automática', 'Los vídeos no empiezan hasta que pulses reproducir'),
+      togRow('perfReduceMotion', 'Reducir animaciones de las webs', null),
+    ),
+    sub('Memoria'),
+    card(
+      selRow('sleepMinutes', 'Dormir pestañas en segundo plano', 'Congela las pestañas que no usas: dejan de gastar CPU', [[0, 'Nunca'], [1, 'Tras 1 min'], [5, 'Tras 5 min'], [15, 'Tras 15 min'], [30, 'Tras 30 min'], [60, 'Tras 1 h']]),
+      selRow('discardMinutes', 'Liberar memoria de pestañas inactivas', 'Se descargan de la RAM y se recargan al volver a ellas', [[0, 'Nunca'], [15, 'Tras 15 min'], [30, 'Tras 30 min'], [60, 'Tras 1 h'], [120, 'Tras 2 h']]),
+      selRow('ramLimitMb', 'Límite de memoria', 'Al superarlo se liberan primero las pestañas más antiguas', [[0, 'Sin límite'], [1024, '1 GB'], [1536, '1,5 GB'], [2048, '2 GB'], [3072, '3 GB'], [4096, '4 GB']]),
+      colRow('Sitios que nunca se duermen', 'Por ejemplo, música o videollamadas', chipsEditor('neverSleep', 'ejemplo.com')),
+    ),
+  ];
+}
+
+async function clearDataDialog() {
+  const KINDS = [['historial', 'Historial de navegación', true], ['cookies', 'Cookies y datos de sitios', false], ['cache', 'Imágenes y archivos en caché', true], ['descargas', 'Historial de descargas', false]];
+  const boxes = KINDS.map(([k, , c]) => el('input', { type: 'checkbox', checked: c, value: k }));
+  const ok = await dialog({
+    title: 'Borrar datos de navegación',
+    body: el('div', { class: 'checks' }, KINDS.map((k, i) => el('label', { class: 'check' }, boxes[i], k[1]))),
+    ok: 'Borrar datos', danger: true,
+    validate: () => boxes.some((b) => b.checked),
+  });
+  if (!ok) return;
+  try { await api('data.clear', { kinds: boxes.filter((b) => b.checked).map((b) => b.value) }); toast('Datos borrados'); }
+  catch (e) { toast('No se pudieron borrar: ' + e.message); }
+}
+function secPrivacidad() {
+  const dohCustom = el('input', { class: 'inp w-md', placeholder: 'https://dns.ejemplo/dns-query', spellcheck: false, 'aria-label': 'Servidor DNS personalizado' });
+  dohCustom.addEventListener('input', debounce(() => put('dohCustom', dohCustom.value.trim()), 400));
+  bind(() => { if (!focused(dohCustom)) dohCustom.value = S.dohCustom || ''; });
+  return [
+    card(
+      togRow('clearOnExit.cookies', 'Borrar cookies al salir', 'Cerrarás sesión en las webs cada vez que cierres Jet'),
+      togRow('clearOnExit.history', 'Borrar historial al salir', null),
+      togRow('clearOnExit.cache', 'Borrar caché al salir', null),
+      togRow('clearOnExit.downloads', 'Borrar historial de descargas al salir', null),
+      row('Borrar datos de navegación', 'Historial, cookies, caché y descargas', el('button', { type: 'button', class: 'btn', text: 'Borrar datos…', onclick: clearDataDialog })),
+    ),
+    sub('Red'),
+    card(
+      selRow('doh', 'DNS seguro', 'Cifra las consultas DNS. Se aplica al reiniciar Jet.', [['off', 'Desactivado'], ['cloudflare', 'Cloudflare (1.1.1.1)'], ['google', 'Google'], ['quad9', 'Quad9'], ['custom', 'Personalizado']]),
+      showIf(row('Servidor personalizado', 'Dirección DoH completa', dohCustom), () => S.doh === 'custom'),
+    ),
+  ];
+}
+
+const PERMS = [['camera', 'Cámara'], ['microphone', 'Micrófono'], ['location', 'Ubicación'], ['notifications', 'Notificaciones'], ['javascript', 'JavaScript'], ['popups', 'Ventanas emergentes'], ['autoplay', 'Reproducción automática']];
+const PERMK = PERMS.map((p) => p[0]);
+const PV = [['ask', 'Preguntar'], ['allow', 'Permitir'], ['block', 'Bloquear']];
+const PVN = Object.fromEntries(PV);
+function siteSummary(s) {
+  const out = [];
+  if (s.shieldsOff) out.push('Escudos desactivados');
+  if (s.darkOff) out.push('Sin modo oscuro');
+  for (const [k, l] of PERMS) { const v = s.perms && s.perms[k]; if (v && v !== 'ask') out.push(l + ': ' + PVN[v].toLowerCase()); }
+  if (s.css) out.push('CSS propio');
+  return out.length ? out.join(' · ') : 'Ajustes predeterminados';
+}
+function secSitios() {
+  const listBox = el('div');
+  const inp = el('input', { class: 'inp w-sm', placeholder: 'ejemplo.com', 'aria-label': 'Sitio', spellcheck: false, autocomplete: 'off' });
+  const add = el('form', { class: 'row', onsubmit: (e) => {
+    e.preventDefault();
+    const h = cleanHost(inp.value);
+    if (!h) { toast('Escribe un dominio válido'); return; }
+    if (!SITES.some((x) => x.site === h)) SITES.unshift({ site: h, perms: {}, css: '' });
+    inp.value = '';
+    draw();
+    const d = listBox.querySelector('[data-site="' + CSS.escape(h) + '"]');
+    if (d) { d.open = true; d.querySelector('summary').focus(); }
+  } }, el('div', { class: 'txt' }, el('b', { text: 'Añadir un sitio' }), el('small', { text: 'Permisos y estilos propios para una web concreta' })),
+  el('div', { class: 'ctl' }, inp, el('button', { class: 'btn', text: 'Añadir' })));
+
+  function siteItem(s) {
+    const sum = el('small', { text: siteSummary(s) });
+    const set = (key, value) => api('sites.set', { site: s.site, key, value })
+      .then(() => { if (PERMK.includes(key)) (s.perms || (s.perms = {}))[key] = value; else s[key] = value; sum.textContent = siteSummary(s); })
+      .catch((e) => toast('No se pudo guardar: ' + e.message));
+    const d = el('details', { class: 'row site', dataset: { site: s.site, q: s.site } },
+      el('summary', {}, favicon('https://' + s.site), el('div', { class: 'txt' }, el('b', { text: s.site }), sum), el('span', { class: 'chev', html: ICON.chevron })));
+    d.addEventListener('toggle', () => {
+      if (!d.open || d._built) return;
+      d._built = true;
+      const perms = el('div', { class: 'perms' }, PERMS.map(([k, l]) => {
+        const sel = el('select', { class: 'sel', 'aria-label': l + ' en ' + s.site }, PV.map(([v, t]) => el('option', { value: v, text: t })));
+        sel.value = (s.perms && s.perms[k]) || 'ask';
+        sel.addEventListener('change', () => set(k, sel.value));
+        return el('label', { class: 'perm' }, el('span', { text: l }), sel);
+      }));
+      const flags = el('div', { class: 'flags' },
+        el('div', { class: 'flag' }, el('span', { text: 'Escudos (bloqueo de anuncios)' }), toggle(!s.shieldsOff, (v) => set('shieldsOff', !v), 'Escudos en ' + s.site)),
+        el('div', { class: 'flag' }, el('span', { text: 'Modo oscuro' }), toggle(!s.darkOff, (v) => set('darkOff', !v), 'Modo oscuro en ' + s.site)));
+      const css = el('textarea', { class: 'inp mono', rows: 5, spellcheck: false, value: s.css || '', 'aria-label': 'CSS propio para ' + s.site, placeholder: '/* CSS propio para ' + s.site + ' */\n.banner { display: none !important; }' });
+      const saveCss = () => set('css', css.value).then(() => toast('Estilo guardado'));
+      css.addEventListener('keydown', (e) => { if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveCss(); } });
+      const reset = async () => {
+        if (!await confirmDialog('¿Restablecer todos los ajustes de ' + s.site + '?', 'Restablecer')) return;
+        try {
+          for (const k of PERMK) await api('sites.set', { site: s.site, key: k, value: 'ask' });
+          await api('sites.set', { site: s.site, key: 'css', value: '' });
+          await api('sites.set', { site: s.site, key: 'shieldsOff', value: false });
+          await api('sites.set', { site: s.site, key: 'darkOff', value: false });
+          SITES = SITES.filter((x) => x !== s);
+          draw();
+          toast('Sitio restablecido');
+        } catch (e) { toast('No se pudo restablecer: ' + e.message); }
+      };
+      const clear = async () => {
+        if (!await confirmDialog('¿Borrar cookies y datos guardados de ' + s.site + '?', 'Borrar')) return;
+        api('sites.clearData', { site: s.site }).then(() => toast('Datos de ' + s.site + ' borrados'), (e) => toast(e.message));
+      };
+      d.append(el('div', { class: 'sbody' }, flags, perms, css,
+        el('div', { class: 'bar' },
+          el('button', { type: 'button', class: 'btn ghost danger', text: 'Borrar datos del sitio', onclick: clear }),
+          el('button', { type: 'button', class: 'btn ghost', text: 'Restablecer', onclick: reset }),
+          el('span', { class: 'grow' }),
+          el('button', { type: 'button', class: 'btn primary', text: 'Guardar CSS', onclick: saveCss }))));
+    });
+    return d;
+  }
+  function draw() {
+    listBox.replaceChildren(...(SITES.length ? SITES.map(siteItem) : [el('div', { class: 'empty sm', text: 'Aún no has cambiado nada en ningún sitio.' })]));
+    filter();
+  }
+  draw();
+  return [el('div', { class: 'card' }, add, listBox)];
+}
+
+function listsText(a) {
+  if (Array.isArray(a)) return a.length ? a.map((x) => (typeof x === 'string' ? x : x && (x.name || x.title)) || '').filter(Boolean).join(', ') : 'ninguna';
+  if (typeof a === 'number') return a + (a === 1 ? ' lista' : ' listas');
+  return a ? String(a) : '—';
+}
+function dateText(v) {
+  if (!v) return 'nunca';
+  if (typeof v === 'number') return new Date(v < 1e12 ? v * 1000 : v).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
+  return String(v);
+}
+function secAnuncios() {
+  const info = el('span');
+  const showInfo = () => { info.textContent = 'Listas: ' + listsText(INFO.adblockLists) + ' · Actualizadas: ' + dateText(INFO.filtersUpdated); };
+  showInfo();
+  const up = el('button', { type: 'button', class: 'btn', text: 'Actualizar filtros' });
+  up.addEventListener('click', async () => {
+    up.disabled = true; up.textContent = 'Actualizando…';
+    try {
+      await api('filters.update');
+      INFO = (await api('app.info').catch(() => null)) || INFO;
+      showInfo();
+      toast('Filtros actualizados');
+    } catch (e) { toast('No se pudieron actualizar: ' + e.message); }
+    up.disabled = false; up.textContent = 'Actualizar filtros';
+  });
+  const ta = el('textarea', { class: 'inp mono rules', rows: 10, spellcheck: false, 'aria-label': 'Reglas propias', placeholder: '! Una regla por línea\n||ejemplo.com^\nejemplo.com##.anuncio' });
+  const st = el('small', { class: 'dim grow' });
+  api('rules.get').then((t) => { ta.value = t || ''; }, () => {});
+  const saveRules = async () => {
+    try {
+      const r = await api('rules.set', { text: ta.value });
+      const n = r && r.count != null ? r.count : 0;
+      st.textContent = n + (n === 1 ? ' regla activa' : ' reglas activas');
+      toast('Reglas guardadas');
+    } catch (e) { toast('Error en las reglas: ' + e.message); }
+  };
+  ta.addEventListener('keydown', (e) => { if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveRules(); } });
+  return [card(
+    row('Listas de filtros', info, up),
+    colRow('Reglas propias', 'Sintaxis de uBlock Origin: ||dominio.com^ bloquea un dominio y dominio.com##.clase oculta elementos.', ta,
+      el('div', { class: 'bar' }, st, el('button', { type: 'button', class: 'btn primary', text: 'Guardar', onclick: saveRules }))),
+  )];
+}
+
+/* --- atajos --- */
+function keyName(e) {
+  const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3);
+  if (/^Digit\d$/.test(c)) return c.slice(5);
+  if (/^Numpad\d$/.test(c)) return 'Num' + c.slice(6);
+  if (/^F\d{1,2}$/.test(c)) return c;
+  const MAP = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', Space: 'Space', Enter: 'Enter', NumpadEnter: 'Enter', Tab: 'Tab',
+    PageUp: 'PageUp', PageDown: 'PageDown', Home: 'Home', End: 'End', Insert: 'Insert', Delete: 'Delete', Backspace: 'Backspace',
+    NumpadAdd: 'Plus', NumpadSubtract: 'Minus', NumpadMultiply: 'Multiply', NumpadDivide: 'Divide', Escape: 'Escape' };
+  if (MAP[c]) return MAP[c];
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'OS'].includes(e.key)) return '';
+  const K = { '+': 'Plus', '-': 'Minus', ',': 'Comma', '.': 'Period', ' ': 'Space' };
+  if (K[e.key]) return K[e.key];
+  return e.key && e.key.length === 1 ? e.key.toUpperCase() : (e.key || '');
+}
+function keysView(k) {
+  if (!k) return 'Sin asignar';
+  const parts = k.split('+');
+  const out = [];
+  parts.forEach((p, i) => { if (i) out.push('+'); out.push(el('kbd', { text: p })); });
+  return out;
+}
+function secAtajos() {
+  const box = el('div');
+  const eff = (s) => (S.shortcuts && Object.prototype.hasOwnProperty.call(S.shortcuts, s.id) && S.shortcuts[s.id] != null) ? S.shortcuts[s.id] : (s.def || '');
+  let rec = null, sig = null;
+  function draw() {
+    if (rec) return;
+    redraw(box, SHORTCUTS.length ? SHORTCUTS.map((s) => {
+      const k = eff(s);
+      const b = el('button', { type: 'button', class: 'kbd-btn' + (k ? '' : ' none'), 'aria-label': 'Cambiar atajo de ' + s.name + (k ? ' (' + k + ')' : ''), dataset: { fk: 'sc:' + s.id } }, keysView(k));
+      b.addEventListener('click', () => startRec(s, b));
+      const reset = el('button', { type: 'button', class: 'icon-btn', html: ICON.reset, title: 'Restablecer', 'aria-label': 'Restablecer ' + s.name, hidden: k === (s.def || ''), onclick: () => assign(s, null) });
+      const r = row(s.name, null, b, el('span', { style: 'width:30px;display:inline-grid' }, reset));
+      r.dataset.q = k;
+      return r;
+    }) : [el('div', { class: 'empty sm', text: 'No hay atajos disponibles.' })]);
+  }
+  function startRec(s, b) {
+    if (rec) stopRec();
+    rec = { s, b };
+    b.classList.add('rec');
+    b.replaceChildren('Pulsa una combinación…');
+    api('shortcuts.capture', { on: true }).catch(() => {});
+    b.addEventListener('keydown', onKey, true);
+    b.addEventListener('blur', stopRec, { once: true });
+  }
+  function stopRec() {
+    if (!rec) return;
+    rec.b.removeEventListener('keydown', onKey, true);
+    rec = null;
+    api('shortcuts.capture', { on: false }).catch(() => {});
+    draw();
+  }
+  function onKey(e) {
+    const s = rec.s;
+    const anyMod = e.ctrlKey || e.altKey || e.shiftKey;
+    if (e.key === 'Tab' && !anyMod) { stopRec(); return; }
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape' && !anyMod) { stopRec(); return; }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !anyMod) { stopRec(); assign(s, ''); return; }
+    const k = keyName(e);
+    if (!k) return;
+    const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+    if (!mods.length && !/^F\d+$/.test(k)) { toast('Combínala con Ctrl, Alt o Shift'); return; }
+    stopRec();
+    assign(s, [...mods, k].join('+'));
+  }
+  function assign(s, keys) {
+    const o = { ...(S.shortcuts || {}) };
+    if (keys === null || keys === (s.def || '')) delete o[s.id]; else o[s.id] = keys;
+    if (keys) {
+      for (const x of SHORTCUTS) {
+        if (x.id !== s.id && eff(x) === keys) { o[x.id] = ''; toast('Se ha quitado de «' + x.name + '»'); }
+      }
+    }
+    put('shortcuts', o);
+  }
+  bind(() => { const v = JSON.stringify(S.shortcuts || {}); if (v !== sig) { sig = v; draw(); } });
+
+  return [
+    el('div', { class: 'card' }, box),
+    el('p', { class: 'help', style: 'margin:8px 2px 0' }, 'Pulsa un atajo y después la combinación nueva. Esc cancela y Retroceso lo deja sin asignar.'),
+    sub('Gestos del ratón'),
+    card(
+      togRow('gestures', 'Gestos del ratón', 'Mantén pulsado el botón derecho y dibuja un gesto'),
+      showIf(colRow('Gestos', 'Usa U (arriba), D (abajo), L (izquierda) y R (derecha), hasta 5 movimientos. Ejemplo: DR', listEditor({
+        get: () => Object.entries(S.gestureMap || {}).map(([g, a]) => ({ g, a })),
+        save: (items) => {
+          const map = {};
+          for (const x of items) if (x.g && x.a) map[x.g] = x.a;
+          put('gestureMap', map);
+        },
+        fields: [
+          { k: 'g', ph: 'DR', label: 'Gesto', cls: 'short', clean: (v) => v.toUpperCase().replace(/[^UDLR]/g, '').slice(0, 5) },
+          { k: 'a', type: 'select', label: 'Acción', options: () => ACTIONS.map((a) => [a.id, a.name]) },
+        ],
+        blank: { g: '', a: '' },
+        addLabel: 'Añadir gesto',
+      })), () => !!S.gestures),
+      selRow('glanceModifier', 'Vista rápida de enlaces', 'Abre un enlace en una ventana flotante sin salir de la pestaña', [['alt', 'Alt + clic'], ['shift', 'Shift + clic'], ['off', 'Desactivada']]),
+    ),
+  ];
+}
+
+function secPanel() {
+  return [card(
+    colRow('Webs del panel lateral', 'Marca «Móvil» para cargar la versión de móvil, que ocupa menos.', listEditor({
+      get: () => S.panels,
+      save: (items) => put('panels', items.filter((x) => (x.url || '').trim()).map((x) => ({ title: (x.title || '').trim() || hostOf(fixUrl(x.url)), url: fixUrl(x.url), mobile: !!x.mobile }))),
+      fields: [{ k: 'title', ph: 'Nombre' }, { k: 'url', ph: 'Dirección' }, { k: 'mobile', type: 'check', label: 'Móvil' }],
+      blank: { title: '', url: '', mobile: true },
+      addLabel: 'Añadir web',
+    })),
+    segRow('panelSide', 'Lado del panel', null, [['izquierda', 'Izquierda'], ['derecha', 'Derecha']]),
+  )];
+}
+
+function secLector() {
+  const p = el('p', { class: 'rprev', text: 'Las plumas de las aves son ligeras y resistentes a la vez. Así queremos que sea la lectura: sin anuncios, sin distracciones y con el tamaño de letra que te resulte más cómodo.' });
+  const paint = (size, width) => {
+    p.style.fontFamily = S.readerFont === 'sans' ? 'var(--font)' : 'Georgia, "Times New Roman", serif';
+    p.style.fontSize = (size || S.readerSize || 18) + 'px';
+    p.style.width = Math.round(((width || S.readerWidth || 700) / 900) * 100) + '%';
+  };
+  bind(() => paint());
+  return [card(
+    segRow('readerFont', 'Tipo de letra', null, [['serif', 'Con serifa'], ['sans', 'Sin serifa']]),
+    rangeRow('readerSize', 'Tamaño del texto', null, 14, 26, 1, ' px', (v) => paint(v)),
+    rangeRow('readerWidth', 'Ancho de la columna', null, 560, 900, 20, ' px', (v) => paint(0, v)),
+    el('div', { class: 'row' }, p),
+  )];
+}
+
+function secSync() {
+  const folder = el('span');
+  const now = el('button', { type: 'button', class: 'btn primary', text: 'Sincronizar ahora' });
+  bind(() => { folder.textContent = S.syncFolder || 'Ninguna carpeta elegida'; now.disabled = !S.syncFolder; });
+  const pick = async () => {
+    try { const r = await api('sync.pickFolder'); if (r && r.folder) await put('syncFolder', r.folder); }
+    catch (e) { toast(e.message); }
+  };
+  now.addEventListener('click', async () => {
+    now.disabled = true;
+    try { const r = await api('sync.now'); toast((r && r.message) || (r && r.ok ? 'Sincronizado' : 'No se pudo sincronizar')); }
+    catch (e) { toast('No se pudo sincronizar: ' + e.message); }
+    now.disabled = !S.syncFolder;
+  });
+  return [
+    el('p', { class: 'help', style: 'margin:0 2px 10px' }, 'Usa una carpeta de OneDrive, Google Drive o Dropbox: Jet guarda ahí marcadores, ajustes, notas y estilos, y los mezcla entre tus equipos.'),
+    card(
+      row('Carpeta de sincronización', folder, el('button', { type: 'button', class: 'btn', text: 'Elegir carpeta…', onclick: pick })),
+      row('Sincronizar', 'Jet también sincroniza al abrir y al cerrar', now),
+    ),
+  ];
+}
+
+function secMods() {
+  const listBox = el('div');
+  const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  const load = () => api('mods.list').then(draw, () => draw([]));
+  function draw(mods) {
+    listBox.replaceChildren(...(mods && mods.length ? mods.map((m) => row(
+      m.name + (m.version ? ' · ' + m.version : ''), m.description || null,
+      toggle(m.enabled, (v) => api('mods.toggle', { id: m.id, on: v }).catch((e) => toast(e.message)), m.name),
+      el('button', { type: 'button', class: 'icon-btn danger', html: ICON.trash, 'aria-label': 'Eliminar ' + m.name, title: 'Eliminar',
+        onclick: async () => { if (await confirmDialog('¿Eliminar el mod «' + m.name + '»?', 'Eliminar')) api('mods.remove', { id: m.id }).then(load, (e) => toast(e.message)); } }),
+    )) : [el('div', { class: 'empty sm', text: 'No hay mods instalados.' })]));
+    filter();
+  }
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      JSON.parse(txt);
+      const m = await api('mods.install', { json: txt });
+      toast('Mod instalado: ' + ((m && m.name) || f.name));
+      load();
+    } catch (e) {
+      toast(e instanceof SyntaxError ? 'El archivo no es un JSON válido' : 'No se pudo instalar: ' + e.message);
+    } finally { file.value = ''; }
+  });
+  load();
+  const fmt = '{\n  "id": "mi-mod",\n  "name": "Mi mod",\n  "version": "1.0",\n  "description": "Qué hace",\n  "theme": { … },\n  "settings": { "density": "compacta" },\n  "styles": { "youtube.com": "#related { display: none }" }\n}';
+  return [card(
+    row('Instalar un mod', 'Un mod es un archivo .json que cambia el tema, ajustes o estilos de webs', el('button', { type: 'button', class: 'btn', text: 'Instalar mod…', onclick: () => file.click() }), file),
+    el('div', { class: 'row col' }, el('details', { class: 'help' }, el('summary', { text: 'Formato de un mod' }), el('pre', { class: 'fmt mono', text: fmt }))),
+  ), el('div', { class: 'card' }, listBox)];
+}
+
+function secAcerca() {
+  return [card(
+    el('div', { class: 'row' }, el('div', { class: 'about' }, el('i', { text: 'P' }),
+      el('div', { class: 'txt' }, el('b', { text: 'Jet' + (INFO.version ? ' ' + INFO.version : '') }), el('small', { class: 'dim', style: 'display:block', text: 'Navegador ligero, privado y personalizable' })))),
+    row('Motor', INFO.engine || '—'),
+  )];
+}
+
+const SECTIONS = [
+  ['apariencia', 'Apariencia', secApariencia],
+  ['barra', 'Barra de herramientas', secBarra],
+  ['nueva', 'Pestaña nueva', secNueva],
+  ['pestanas', 'Pestañas', secPestanas],
+  ['buscador', 'Buscador', secBuscador],
+  ['rendimiento', 'Rendimiento', secRendimiento],
+  ['privacidad', 'Privacidad y seguridad', secPrivacidad],
+  ['sitios', 'Sitios', secSitios],
+  ['anuncios', 'Bloqueo de anuncios', secAnuncios],
+  ['atajos', 'Atajos y gestos', secAtajos],
+  ['panel', 'Panel lateral', secPanel],
+  ['lector', 'Lector', secLector],
+  ['sincronizacion', 'Sincronización', secSync],
+  ['mods', 'Mods', secMods],
+  ['acerca', 'Acerca de', secAcerca],
+];
+
+/* ======================= búsqueda ======================= */
+const qInput = $('#q');
+function filter() {
+  const q = qInput.value.trim().toLowerCase();
+  let any = false;
+  for (const sec of $$('#content section')) {
+    const title = sec.querySelector('h2').textContent.toLowerCase();
+    const whole = !q || title.includes(q);
+    let hits = 0;
+    for (const r of $$('.row', sec)) {
+      const lab = r.querySelector('.txt > b');
+      if (!lab) continue;
+      if (lab._t == null) lab._t = lab.textContent;
+      const small = r.querySelector('.txt > small');
+      const hay = (lab._t + ' ' + (small ? small.textContent : '') + ' ' + (r.dataset.q || '')).toLowerCase();
+      const hit = whole || hay.includes(q);
+      r.classList.toggle('nohit', !hit);
+      if (hit) hits++;
+      const i = q ? lab._t.toLowerCase().indexOf(q) : -1;
+      if (i >= 0) lab.replaceChildren(lab._t.slice(0, i), el('mark', { text: lab._t.slice(i, i + q.length) }), lab._t.slice(i + q.length));
+      else if (lab.firstElementChild) lab.textContent = lab._t;
+    }
+    for (const c of $$('.card', sec)) {
+      const rows = $$('.row', c);
+      c.classList.toggle('nohit', !!q && rows.length > 0 && rows.every((r) => r.classList.contains('nohit')));
+    }
+    const show = whole || hits > 0;
+    sec.classList.toggle('nohit', !show);
+    const link = $('#nav a[href="#' + sec.id + '"]');
+    if (link) link.classList.toggle('nohit', !show);
+    if (show) any = true;
+  }
+  $('#noresults').hidden = any;
+  $('#content').classList.toggle('searching', !!q);
+}
+qInput.addEventListener('input', debounce(filter, 120));
+qInput.addEventListener('keydown', (e) => { if (e.key === 'Escape' && qInput.value) { qInput.value = ''; filter(); } });
+
+/* ======================= arranque ======================= */
+function build() {
+  const nav = $('#nav');
+  const content = $('#content');
+  for (const [id, title, fn] of SECTIONS) {
+    nav.append(el('a', { href: '#' + id, text: title }));
+    let body;
+    try { body = fn(); } catch (e) { console.error(e); body = [el('div', { class: 'empty sm', text: 'No se pudo cargar esta sección.' })]; }
+    content.append(el('section', { id, 'aria-label': title }, el('h2', { text: title }), body));
+  }
+  sync();
+  filter();
+
+  const links = new Map($$('#nav a').map((a) => [a.getAttribute('href').slice(1), a]));
+  const inBand = new Set();
+  const order = SECTIONS.map((x) => x[0]);
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) { if (en.isIntersecting) inBand.add(en.target.id); else inBand.delete(en.target.id); }
+    const id = order.find((x) => inBand.has(x));
+    if (!id) return;
+    for (const [k, a] of links) { if (k === id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); }
+  }, { rootMargin: '-80px 0px -70% 0px' });
+  $$('#content section').forEach((s) => io.observe(s));
+
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h) { const t = document.getElementById(h); if (t) t.scrollIntoView(); }
+}
+
+Promise.all([
+  api('settings.get'),
+  api('themes.list').catch(() => []),
+  api('actions.list').catch(() => []),
+  api('shortcuts.list').catch(() => []),
+  api('sites.list').catch(() => []),
+  api('app.info').catch(() => ({})),
+]).then(([s, t, a, sc, si, info]) => {
+  S = s || {};
+  THEMES = t || []; ACTIONS = a || []; SHORTCUTS = sc || []; SITES = si || []; INFO = info || {};
+  build();
+}).catch((e) => {
+  $('#content').append(el('p', { class: 'noresults', text: 'No se pudieron cargar los ajustes. ' + e.message }));
+});
+</script>
+</body>
+</html>

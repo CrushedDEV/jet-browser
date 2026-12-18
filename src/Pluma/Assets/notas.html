@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="jet.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Notas</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { overflow: hidden; }
+  .app { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100%; }
+  .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+  .shead { display: flex; align-items: center; gap: 6px; padding: 12px 10px 10px; }
+  .shead .search { flex: 1; }
+  .shead .inp { height: 32px; border-radius: 16px; background: var(--surface); }
+  .nlist { flex: 1; overflow-y: auto; padding: 0 6px 12px; }
+  .nitem {
+    display: block; width: 100%; margin-bottom: 2px; padding: 9px 10px; border: 0; border-radius: var(--radius);
+    background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color .12s;
+  }
+  .nitem:hover { background: var(--hover); }
+  .nitem[aria-current=true] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .nitem b, .nitem span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nitem b { font-weight: 500; font-size: 13.5px; }
+  .nitem span { margin-top: 2px; color: var(--dim); font-size: 12.5px; }
+  .nitem b.untitled { color: var(--dim); font-weight: 400; }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .editor { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .ehead { display: flex; align-items: center; gap: 6px; padding: 10px 12px 0; }
+  .ehead .status { flex: 1; color: var(--dim); font-size: 12px; }
+  .back { display: none; }
+  .etitle, .ebody {
+    width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; outline: none;
+  }
+  .etitle { padding: 8px 24px 4px; font-size: 22px; font-weight: 600; letter-spacing: -.2px; }
+  .ebody { flex: 1; padding: 8px 24px 24px; font-size: 14.5px; line-height: 1.65; resize: none; }
+  .etitle::placeholder, .ebody::placeholder { color: var(--dim); }
+  .none { display: grid; flex: 1; place-items: center; color: var(--dim); }
+  @media (max-width: 599px) {
+    .app { grid-template-columns: 1fr; }
+    .side { border-right: 0; }
+    .app.editing .side, .app:not(.editing) .main { display: none; }
+    .back { display: inline-grid; }
+    .etitle { padding: 6px 14px 2px; font-size: 19px; }
+    .ebody { padding: 6px 14px 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side">
+    <div class="shead">
+      <div class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        <input id="q" class="inp" type="search" placeholder="Buscar notas" aria-label="Buscar notas" spellcheck="false" autocomplete="off">
+      </div>
+      <button id="new" class="icon-btn" type="button" title="Nueva nota" aria-label="Nueva nota"></button>
+    </div>
+    <div id="list" class="nlist" aria-label="Notas"></div>
+  </aside>
+  <div class="main">
+    <section class="editor" id="ed" hidden>
+      <div class="ehead">
+        <button id="back" class="icon-btn back" type="button" title="Volver" aria-label="Volver a la lista"></button>
+        <span class="status" id="status" aria-live="polite"></span>
+        <button id="del" class="icon-btn danger" type="button" title="Eliminar nota" aria-label="Eliminar nota"></button>
+      </div>
+      <input id="title" class="etitle" placeholder="Título" aria-label="Título" autocomplete="off">
+      <textarea id="body" class="ebody" placeholder="Escribe algo…" aria-label="Contenido de la nota"></textarea>
+    </section>
+    <div class="none" id="none">Selecciona una nota o crea una nueva.</div>
+  </div>
+</div>
+<script>
+'use strict';
+let notes = [], curId = null, q = '', pending = null;
+const app = $('#app'), ed = $('#ed'), listBox = $('#list'), tIn = $('#title'), bIn = $('#body'), statusEl = $('#status'), qInput = $('#q');
+$('#new').innerHTML = ICON.plus;
+$('#back').innerHTML = ICON.back;
+$('#del').innerHTML = ICON.trash;
+
+const wide = matchMedia('(min-width: 600px)');
+const rtf = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
+const dateFmt = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+const isEmpty = (n) => !(n.title || '').trim() && !(n.body || '').trim();
+const cur = () => notes.find((n) => n.id === curId) || null;
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+function when(ms) {
+  const s = Math.round((ms - Date.now()) / 1000), a = Math.abs(s);
+  if (a < 60) return 'ahora';
+  if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
+  if (a < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+  if (a < 7 * 86400) return rtf.format(Math.round(s / 86400), 'day');
+  return dateFmt.format(new Date(ms));
+}
+function snippet(n) { return (n.body || '').replace(/\s+/g, ' ').trim().slice(0, 90); }
+
+/* ---------- guardado ---------- */
+function saveNow() {
+  statusEl.textContent = 'Guardando…';
+  return api('notes.save', { notes: notes.filter((n) => !isEmpty(n)) })
+    .then(() => { statusEl.textContent = 'Guardado'; })
+    .catch((e) => { statusEl.textContent = 'Sin guardar'; toast('No se pudo guardar: ' + e.message); });
+}
+const saveLater = debounce(saveNow, 500);
+
+/* ---------- lista ---------- */
+function itemFor(n) {
+  const b = el('button', { type: 'button', class: 'nitem', 'aria-current': String(n.id === curId), dataset: { id: n.id }, onclick: () => select(n.id) });
+  fillItem(b, n);
+  return b;
+}
+function fillItem(b, n) {
+  const t = (n.title || '').trim();
+  b.replaceChildren(el('b', { class: t ? '' : 'untitled', text: t || 'Sin título' }), el('span', { text: [when(n.updated || Date.now()), snippet(n)].filter(Boolean).join(' · ') }));
+}
+function renderList() {
+  const ql = q.toLowerCase();
+  const shown = notes
+    .filter((n) => !ql || (n.title || '').toLowerCase().includes(ql) || (n.body || '').toLowerCase().includes(ql))
+    .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  listBox.replaceChildren(...(shown.length ? shown.map(itemFor)
+    : [el('div', { class: 'empty sm', text: q ? 'Ninguna nota coincide.' : 'Aún no hay notas. Pulsa + para crear una.' })]));
+}
+function updateItem(n) {
+  const b = listBox.querySelector('[data-id="' + CSS.escape(n.id) + '"]');
+  if (b) fillItem(b, n);
+}
+
+/* ---------- editor ---------- */
+function showEditor() {
+  const n = cur();
+  ed.hidden = !n;
+  $('#none').hidden = !!n;
+  app.classList.toggle('editing', !!n);
+  if (!n) return;
+  if (tIn.value !== (n.title || '')) tIn.value = n.title || '';
+  if (bIn.value !== (n.body || '')) bIn.value = n.body || '';
+  statusEl.textContent = n.updated ? 'Editada ' + when(n.updated) : '';
+}
+function dropIfEmpty() {
+  const n = cur();
+  if (n && isEmpty(n)) notes = notes.filter((x) => x !== n);
+}
+function select(id, focusBody) {
+  saveLater.flush();
+  if (id !== curId) dropIfEmpty();
+  curId = id;
+  showEditor();
+  renderList();
+  (focusBody ? bIn : (cur() && !cur().title ? tIn : bIn)).focus();
+}
+function edited() {
+  const n = cur();
+  if (!n) return;
+  n.title = tIn.value;
+  n.body = bIn.value;
+  n.updated = Date.now();
+  statusEl.textContent = 'Editando…';
+  updateItem(n);
+  saveLater();
+}
+tIn.addEventListener('input', edited);
+bIn.addEventListener('input', edited);
+tIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); bIn.focus(); } });
+ed.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wide.matches) back(); });
+
+$('#new').addEventListener('click', () => {
+  saveLater.flush();
+  dropIfEmpty();
+  const n = { id: uuid(), title: '', body: '', updated: Date.now() };
+  notes.unshift(n);
+  if (q) { q = ''; qInput.value = ''; }
+  curId = n.id;
+  showEditor();
+  renderList();
+  tIn.focus();
+});
+$('#del').addEventListener('click', async () => {
+  const n = cur();
+  if (!n) return;
+  if (!isEmpty(n) && !await confirmDialog('¿Eliminar esta nota? No se puede deshacer.', 'Eliminar')) return;
+  saveLater.cancel();
+  notes = notes.filter((x) => x !== n);
+  curId = null;
+  saveNow();
+  showEditor();
+  renderList();
+  toast('Nota eliminada');
+});
+function back() {
+  saveLater.flush();
+  dropIfEmpty();
+  curId = null;
+  showEditor();
+  renderList();
+  qInput.focus();
+}
+$('#back').addEventListener('click', back);
+qInput.addEventListener('input', debounce(() => { q = qInput.value.trim(); renderList(); }, 120));
+
+/* ---------- datos ---------- */
+function apply(d) {
+  notes = (Array.isArray(d) ? d : []).map((n) => ({ id: n.id || uuid(), title: n.title || '', body: n.body || '', updated: n.updated || 0 }));
+  if (curId && !cur()) curId = null;
+  if (!curId && wide.matches && notes.length) curId = notes.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))[0].id;
+  showEditor();
+  renderList();
+}
+const editing = () => ed.contains(document.activeElement) || saveLater.pending();
+onEvent('notes', (d) => { if (editing()) pending = d; else apply(d); });
+ed.addEventListener('focusout', (e) => {
+  if (pending && !ed.contains(e.relatedTarget)) {
+    saveLater.flush();
+    const d = pending; pending = null;
+    apply(d);
+  }
+});
+window.addEventListener('pagehide', () => saveLater.flush());
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveLater.flush(); });
+
+api('notes.get').then(apply).catch((e) => { listBox.replaceChildren(el('div', { class: 'empty sm', text: 'No se pudieron cargar las notas. ' + e.message })); });
+</script>
+</body>
+</html>

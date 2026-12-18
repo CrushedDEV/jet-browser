@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="jet.svg">
+<meta name="color-scheme" content="dark">
+<title>Página bloqueada</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #18191d; color: #eceef2;
+         font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  .box { max-width: 520px; padding: 32px; }
+  svg { width: 56px; height: 56px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 18px 0 8px; }
+  p { color: #9a9dab; margin: 0 0 6px; word-break: break-all; }
+  .url { color: #cfd1d8; font-family: Consolas, monospace; font-size: 13px; background: rgba(255,255,255,.05); padding: 8px 10px; border-radius: 8px; margin: 14px 0 26px; }
+  button { font: inherit; border: 0; border-radius: 20px; padding: 9px 20px; cursor: pointer; margin-right: 8px; }
+  .primary { background: #767eff; color: #fff; }
+  .ghost { background: rgba(255,255,255,.08); color: #eceef2; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <svg viewBox="0 0 20 20"><path d="M10 2.2l6.2 2.4c.2 6.9-2 11-6.2 13.6C5.8 15.6 3.6 11.5 3.8 4.6z" fill="#ff7043"/><path d="M7.2 10.2l2.1 2.1L13 8.2" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Jet ha bloqueado esta página</h1>
+    <p>Los escudos la consideran publicidad, rastreo o software malicioso.</p>
+    <div class="url" id="u"></div>
+    <button class="primary" onclick="history.length > 1 ? history.back() : location.replace('https://jet.local/nueva.html')">Volver</button>
+    <button class="ghost" id="go">Continuar de todos modos</button>
+  </div>
+<script>
+  const target = new URLSearchParams(location.search).get('u') || '';
+  document.getElementById('u').textContent = target;
+  document.getElementById('go').onclick = () => chrome.webview.postMessage({ t: 'proceed', u: target });
+</script>
+</body>
+</html>

@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="jet.svg">
+<meta name="color-scheme" content="dark light">
+<title>Nueva pestaña</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { overflow: hidden; user-select: none; background: var(--bg); }
+  body.bg-degradado {
+    background:
+      radial-gradient(1200px 700px at 85% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgba(255, 112, 67, .12), transparent 60%),
+      linear-gradient(160deg, color-mix(in srgb, var(--bg), #fff 3%) 0%, var(--bg) 55%, color-mix(in srgb, var(--bg), #000 12%) 100%);
+  }
+  body.bg-color { background: var(--ntp-color, var(--bg)); }
+  body.bg-imagen {
+    background: linear-gradient(rgba(0, 0, 0, .36), rgba(0, 0, 0, .36)), var(--ntp-img) center / cover no-repeat, var(--bg);
+  }
+  .stage { --card: color-mix(in srgb, var(--text) 7%, transparent); --card-h: color-mix(in srgb, var(--text) 11%, transparent); color: var(--text); }
+  .stage.on-dark { --text: #f4f5f8; --dim: rgba(255, 255, 255, .74); }
+  .stage.on-light { --text: #16171b; --dim: rgba(0, 0, 0, .6); }
+
+  .top { position: absolute; inset: 28px 36px auto 36px; display: flex; align-items: flex-start; gap: 24px; }
+  .stats { display: flex; gap: 36px; }
+  .stat b { display: block; font-size: 34px; font-weight: 600; letter-spacing: -.5px; }
+  .stat:nth-child(1) b { color: #ff7043; }
+  .stat:nth-child(2) b { color: color-mix(in srgb, var(--accent), #fff 35%); }
+  .stat span { color: var(--dim); font-size: 13px; }
+  .clock { margin-left: auto; font-size: 40px; font-weight: 300; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+  main { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px; padding-bottom: 6vh; pointer-events: none; }
+  main > * { pointer-events: auto; }
+  form#f { position: relative; width: min(620px, 86vw); }
+  #q {
+    width: 100%; height: 50px; padding: 0 22px 0 50px; border-radius: 25px; outline: none;
+    border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+    background: color-mix(in srgb, var(--bg) 74%, transparent); color: var(--text); font: inherit; font-size: 16px;
+    backdrop-filter: blur(10px); transition: border-color .12s, background-color .12s;
+  }
+  #q:focus { border-color: var(--accent); background: color-mix(in srgb, var(--bg) 92%, transparent); }
+  #q::placeholder { color: var(--dim); }
+  form#f svg { position: absolute; left: 18px; top: 15px; width: 20px; height: 20px; stroke: var(--dim); fill: none; stroke-width: 1.8; stroke-linecap: round; }
+  .sites { display: grid; grid-template-columns: repeat(var(--cols, 4), 104px); gap: 14px; }
+  .site {
+    display: flex; flex-direction: column; align-items: center; gap: 9px; padding: 14px 6px 10px; border: 0; border-radius: 14px;
+    background: transparent; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; transition: background-color .12s;
+  }
+  .site:hover { background: var(--card-h); text-decoration: none; }
+  .site .ico { width: 52px; height: 52px; border-radius: 14px; background: var(--card); }
+  .site .ico b { font-size: 20px; }
+  .site .ico img { width: 28px; height: 28px; }
+  .site .ico svg { width: 22px; height: 22px; stroke: var(--dim); stroke-width: 1.6; }
+  .site > span:last-child { max-width: 92px; overflow: hidden; color: color-mix(in srgb, var(--text) 85%, transparent); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+
+  .corner { position: fixed; right: 0; bottom: 0; width: 150px; height: 120px; }
+  .edit {
+    position: absolute; right: 18px; bottom: 18px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+    border: 1px solid color-mix(in srgb, var(--text) 10%, transparent); border-radius: 50%;
+    background: color-mix(in srgb, var(--bg) 70%, transparent); color: var(--text); cursor: pointer;
+    opacity: 0; transition: opacity .12s, background-color .12s;
+  }
+  .edit:hover { background: var(--surface-2); }
+  .corner:hover .edit, .edit:focus-visible, .edit[aria-expanded=true] { opacity: 1; }
+  .edit svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  .panel {
+    position: fixed; right: 18px; bottom: 64px; z-index: 10; width: 310px; max-height: calc(100vh - 90px); overflow-y: auto;
+    padding: 12px 14px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .4); user-select: text;
+  }
+  .phead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+  .phead b { font-weight: 600; }
+  .ptitle { margin: 12px 0 6px; color: var(--dim); font-size: 11.5px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
+  .panel .seg { display: flex; }
+  .panel .seg button { flex: 1; padding: 0 6px; font-size: 12.5px; }
+  .prow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; font-size: 13px; }
+  .sd { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
+  .sd .ico { width: 22px; height: 22px; }
+  .sd > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sdadd { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .sdadd div { display: flex; gap: 6px; }
+  .sdadd .inp { flex: 1; min-width: 0; }
+  .pfoot { display: block; margin-top: 14px; font-size: 13px; }
+  @media (max-width: 640px) {
+    .top { inset: 18px 18px auto 18px; }
+    .stats { gap: 18px; }
+    .stat b { font-size: 24px; }
+    .clock { font-size: 30px; }
+    .sites { grid-template-columns: repeat(min(var(--cols, 4), 3), 96px); }
+  }
+</style>
+</head>
+<body class="bg-degradado">
+<div class="stage" id="stage">
+  <div class="top">
+    <div class="stats" id="stats" hidden>
+      <div class="stat"><b id="blocked">0</b><span>Anuncios y rastreadores bloqueados</span></div>
+      <div class="stat"><b id="saved">0 MB</b><span>Datos ahorrados</span></div>
+      <div class="stat"><b id="time">0 s</b><span>Tiempo ahorrado</span></div>
+    </div>
+    <div class="clock" id="clock" hidden></div>
+  </div>
+  <main>
+    <form id="f" autocomplete="off" role="search">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5l4.5 4.5"/></svg>
+      <input id="q" placeholder="Busca o escribe una dirección" aria-label="Busca o escribe una dirección" spellcheck="false">
+    </form>
+    <nav class="sites" id="sites" aria-label="Accesos directos" hidden></nav>
+  </main>
+</div>
+<div class="corner"><button class="edit" id="edit" type="button" title="Personalizar" aria-label="Personalizar la pestaña nueva" aria-expanded="false" aria-controls="panel"></button></div>
+<div class="panel" id="panel" role="dialog" aria-label="Personalizar la pestaña nueva" hidden></div>
+<script>
+'use strict';
+const bridge = () => window.chrome && chrome.webview; // se consulta al usarlo (puede llegar un instante tarde)
+const CACHE = 'jet.ntp';
+const NTP_KEYS = ['ntpBackground', 'ntpColor', 'ntpImage', 'ntpClock', 'ntpStats', 'ntpSearch', 'ntpSites', 'ntpSitesMode', 'speedDial'];
+const fmt = new Intl.NumberFormat('es-ES');
+const body = document.body, stage = $('#stage'), sitesBox = $('#sites'), clockEl = $('#clock');
+let S = null, D = null, sitesSig = '', clockT = 0;
+
+/* ---------- utilidades ---------- */
+function human(seconds) {
+  if (seconds < 60) return Math.round(seconds) + ' s';
+  if (seconds < 3600) return Math.round(seconds / 60) + ' min';
+  if (seconds < 86400) return (seconds / 3600).toFixed(1).replace('.', ',') + ' h';
+  return (seconds / 86400).toFixed(1).replace('.', ',') + ' días';
+}
+function bytes(n) {
+  if (n < 1e9) return (n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace('.', ',') + ' MB';
+  return (n / 1e9).toFixed(2).replace('.', ',') + ' GB';
+}
+function luminance(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return 0;
+  const n = parseInt(m[1], 16);
+  return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+const fixUrl = (v) => { v = (v || '').trim(); if (!v) return ''; return /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v; };
+const on = (k) => !S || S[k] !== false;
+const pad = (n) => String(n).padStart(2, '0');
+const curSD = () => ((S && S.speedDial) || (D && D.speedDial) || []).filter((x) => x && x.url);
+
+/* ---------- reloj: una actualización por minuto, alineada ---------- */
+function tick() {
+  const d = new Date();
+  clockEl.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  clearTimeout(clockT);
+  clockT = setTimeout(tick, 60000 - (Date.now() % 60000) + 30);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && clockT) tick(); });
+
+/* ---------- accesos directos ---------- */
+function siteList() {
+  const norm = (x) => (Array.isArray(x) ? { url: x[0], title: x[1] } : x);
+  const sd = curSD().map(norm);
+  const fr = ((D && D.sites) || []).map(norm).filter((x) => x && x.url);
+  const mode = (S && S.ntpSitesMode) || 'frecuentes';
+  const src = mode === 'fijos' ? sd : mode === 'ambos' ? sd.concat(fr) : fr;
+  const seen = new Set(), out = [];
+  for (const x of src) {
+    let u;
+    try { u = new URL(x.url); } catch { continue; }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+    const k = u.host + u.pathname.replace(/\/$/, '');
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ url: u.href, title: x.title || u.hostname.replace(/^www\./, '') });
+    if (out.length === 8) break;
+  }
+  return out;
+}
+function renderSites() {
+  const show = on('ntpSites');
+  const mode = (S && S.ntpSitesMode) || 'frecuentes';
+  const list = show ? siteList() : [];
+  sitesBox.hidden = !show || (!list.length && mode === 'frecuentes');
+  const sig = mode + JSON.stringify(list);
+  if (sig === sitesSig) return;
+  sitesSig = sig;
+  const nodes = list.map((x, i) => el('a', { class: 'site', href: x.url, title: x.title }, favicon(x.url, i), el('span', { text: x.title })));
+  if (!list.length && mode !== 'frecuentes') {
+    nodes.push(el('button', { type: 'button', class: 'site', onclick: openPanel }, el('span', { class: 'ico', html: ICON.plus }), el('span', { text: 'Añadir acceso' })));
+  }
+  sitesBox.style.setProperty('--cols', String(Math.max(1, Math.min(4, nodes.length))));
+  sitesBox.replaceChildren(...nodes);
+}
+
+/* ---------- render principal ---------- */
+function render() {
+  const s = S || {}, d = D || {};
+  let mode = s.ntpBackground || 'degradado';
+  if (mode === 'imagen' && !s.ntpImage) mode = 'degradado';
+  body.className = 'bg-' + mode;
+  if (mode === 'color' && s.ntpColor) body.style.setProperty('--ntp-color', s.ntpColor); else body.style.removeProperty('--ntp-color');
+  if (mode === 'imagen') body.style.setProperty('--ntp-img', 'url("' + String(s.ntpImage).replace(/["\\\n\r]/g, '') + '")'); else body.style.removeProperty('--ntp-img');
+  const lum = mode === 'color' ? luminance(s.ntpColor) : 0;
+  stage.classList.toggle('on-dark', mode === 'imagen' || (mode === 'color' && lum <= .6));
+  stage.classList.toggle('on-light', mode === 'color' && lum > .6);
+
+  $('#stats').hidden = !on('ntpStats');
+  const b = +d.blocked || 0;
+  $('#blocked').textContent = fmt.format(b);
+  $('#saved').textContent = bytes(b * 45000);       // misma estimación que usa Brave por elemento
+  $('#time').textContent = human(b * 0.05);
+
+  const clock = on('ntpClock');
+  clockEl.hidden = !clock;
+  if (clock && !clockT) tick();
+  if (!clock && clockT) { clearTimeout(clockT); clockT = 0; }
+
+  $('#f').hidden = !on('ntpSearch');
+  if (d.search) { $('#q').placeholder = 'Busca con ' + d.search + ' o escribe una dirección'; $('#q').setAttribute('aria-label', $('#q').placeholder); }
+
+  renderSites();
+}
+function remember() {
+  try {
+    const s = {};
+    for (const k of NTP_KEYS) s[k] = S[k];
+    localStorage.setItem(CACHE, JSON.stringify({ S: s, D }));
+  } catch { /* sin almacenamiento */ }
+}
+function set(patch) {
+  S = { ...(S || {}), ...patch };
+  render(); remember();
+  if (!panel.hidden) renderPanel();
+  return api('settings.set', { patch })
+    .then((ns) => { if (ns && typeof ns === 'object') { S = ns; render(); } })
+    .catch((e) => toast('No se pudo guardar: ' + e.message));
+}
+async function pickImage() {
+  try {
+    const r = await api('ntp.pickImage');
+    if (r && r.ok && r.url) set({ ntpImage: r.url, ntpBackground: 'imagen' });
+    else if (!panel.hidden) renderPanel();
+  } catch (e) { toast('No se pudo usar la imagen: ' + e.message); }
+}
+
+/* ---------- panel de personalización ---------- */
+const panel = $('#panel'), editBtn = $('#edit');
+editBtn.innerHTML = ICON.pencil;
+const pDyn = el('div');
+const colorInp = el('input', { type: 'color', 'aria-label': 'Color de fondo' });
+colorInp.addEventListener('input', debounce(() => set({ ntpColor: colorInp.value, ntpBackground: 'color' }), 200));
+const addT = el('input', { class: 'inp', placeholder: 'Nombre', 'aria-label': 'Nombre del acceso', spellcheck: false, autocomplete: 'off' });
+const addU = el('input', { class: 'inp', placeholder: 'ejemplo.com', 'aria-label': 'Dirección del acceso', spellcheck: false, autocomplete: 'off' });
+const addForm = el('form', { class: 'sdadd', onsubmit: (e) => {
+  e.preventDefault();
+  let u;
+  try { u = new URL(fixUrl(addU.value)); } catch { addU.focus(); toast('Escribe una dirección válida'); return; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') { toast('Escribe una dirección web'); return; }
+  set({ speedDial: [...curSD(), { title: addT.value.trim() || u.hostname.replace(/^www\./, ''), url: u.href }] });
+  addT.value = ''; addU.value = '';
+  addT.focus();
+} }, el('div', {}, addT, addU), el('button', { class: 'btn', text: 'Añadir acceso fijo' }));
+panel.append(pDyn, addForm, el('a', { class: 'pfoot', href: 'ajustes.html#nueva', text: 'Más ajustes de la pestaña nueva' }));
+
+function segFk(n, name) { n.querySelectorAll('button').forEach((b, i) => { b.dataset.fk = name + i; }); return n; }
+function renderPanel() {
+  const s = S || {};
+  const bg = s.ntpBackground || 'degradado';
+  const sites = s.ntpSites !== false;
+  const mode = s.ntpSitesMode || 'frecuentes';
+  if (document.activeElement !== colorInp) colorInp.value = /^#[0-9a-f]{6}$/i.test(s.ntpColor || '') ? s.ntpColor : '#18191d';
+  const nodes = [
+    el('div', { class: 'phead' }, el('b', { text: 'Personalizar' }),
+      el('button', { type: 'button', class: 'icon-btn', html: ICON.x, title: 'Cerrar', 'aria-label': 'Cerrar', dataset: { fk: 'close' }, onclick: closePanel })),
+    el('div', { class: 'ptitle', text: 'Fondo' }),
+    segFk(seg([['degradado', 'Degradado'], ['color', 'Color'], ['imagen', 'Imagen'], ['ninguno', 'Ninguno']], bg,
+      (v) => { if (v === 'imagen' && !s.ntpImage) pickImage(); else set({ ntpBackground: v }); }, 'Fondo'), 'bg'),
+    bg === 'color' && el('label', { class: 'prow' }, 'Color de fondo', colorInp),
+    bg === 'imagen' && el('div', { class: 'prow' }, el('span', { class: 'dim', text: s.ntpImage ? 'Imagen propia' : 'Sin imagen' }),
+      el('button', { type: 'button', class: 'btn', text: 'Elegir imagen…', dataset: { fk: 'img' }, onclick: pickImage })),
+    el('div', { class: 'ptitle', text: 'Mostrar' }),
+    [['ntpClock', 'Reloj'], ['ntpStats', 'Estadísticas'], ['ntpSearch', 'Búsqueda'], ['ntpSites', 'Accesos directos']].map(([k, l]) => {
+      const t = toggle(s[k] !== false, (v) => set({ [k]: v }), l);
+      t.input.dataset.fk = k;
+      return el('div', { class: 'prow' }, el('span', { text: l }), t);
+    }),
+    sites && el('div', { class: 'ptitle', text: 'Accesos directos' }),
+    sites && segFk(seg([['frecuentes', 'Más visitados'], ['fijos', 'Fijos'], ['ambos', 'Ambos']], mode, (v) => set({ ntpSitesMode: v }), 'Qué accesos mostrar'), 'mode'),
+    sites && mode !== 'frecuentes' && el('div', { style: 'margin-top:6px' }, curSD().map((x, i) => el('div', { class: 'sd' },
+      favicon(x.url, i), el('span', { text: x.title || hostOf(x.url), title: x.url }),
+      el('button', { type: 'button', class: 'icon-btn danger', html: ICON.x, title: 'Quitar', 'aria-label': 'Quitar ' + (x.title || x.url), dataset: { fk: 'rm' + i },
+        onclick: () => set({ speedDial: curSD().filter((_, j) => j !== i) }) })))),
+  ];
+  const a = document.activeElement;
+  const fk = a && pDyn.contains(a) && a.dataset ? a.dataset.fk : null;
+  pDyn.replaceChildren(...nodes.flat().filter(Boolean));
+  addForm.hidden = !(sites && mode !== 'frecuentes');
+  if (fk) {
+    const f = pDyn.querySelector('[data-fk="' + CSS.escape(fk) + '"]') || pDyn.querySelector('[data-fk="close"]');
+    f.focus();
+  }
+}
+function outside(e) { if (!panel.contains(e.target) && !editBtn.contains(e.target)) closePanel(); }
+function openPanel() {
+  renderPanel();
+  panel.hidden = false;
+  editBtn.setAttribute('aria-expanded', 'true');
+  panel.querySelector('button').focus();
+  document.addEventListener('pointerdown', outside, true);
+}
+function closePanel() {
+  panel.hidden = true;
+  editBtn.setAttribute('aria-expanded', 'false');
+  document.removeEventListener('pointerdown', outside, true);
+}
+editBtn.addEventListener('click', () => { if (panel.hidden) openPanel(); else closePanel(); });
+panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePanel(); editBtn.focus(); } });
+
+/* ---------- búsqueda ---------- */
+$('#f').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#q').value.trim(); const w = bridge(); if (v && w) w.postMessage({ t: 'go', u: v }); });
+
+/* ---------- datos: primero la caché (pintado instantáneo), luego el host ---------- */
+try {
+  const c = JSON.parse(localStorage.getItem(CACHE) || 'null');
+  if (c && c.S) { S = c.S; D = c.D || {}; render(); }
+} catch { /* caché inválida */ }
+
+Promise.all([api('ntp.data'), api('settings.get')])
+  .then(([d, s]) => { D = d || {}; S = s || {}; render(); remember(); if (!panel.hidden) renderPanel(); })
+  .catch(() => { if (!S) { S = {}; D = {}; render(); } });
+
+onEvent('settings', (s) => {
+  if (!s || typeof s !== 'object') return;
+  S = s; render(); remember();
+  if (!panel.hidden) renderPanel();
+});
+</script>
+</body>
+</html>

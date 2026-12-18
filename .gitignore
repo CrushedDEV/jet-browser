@@ -1,0 +1,29 @@
+# Compilados y temporales
+bin/
+obj/
+target/
+*.user
+*.suo
+.vs/
+node_modules/
+
+# Distribuciones locales (no van al repositorio)
+/Jet/
+/Pluma-listo/
+*.zip
+*.old-*
+
+# DLL del bloqueador: se compila desde native/adblock-ffi
+/native/bin/
+
+# Filtros de anuncios generados (listas y recursos de terceros: ver THIRD_PARTY_NOTICES.md)
+/src/Pluma/filtros/motor.dat
+/src/Pluma/filtros/resources.json
+/src/Pluma/filtros/recursos-ubo.json
+/src/Pluma/filtros/*.log
+
+# Marca: solo el kit final
+/marca/*
+!/marca/jet/
+/marca/jet/*
+!/marca/jet/final/

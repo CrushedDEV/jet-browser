@@ -1,0 +1,26 @@
+name: Compilar
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Motor del bloqueador (Rust)
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path native/adblock-ffi/Cargo.toml
+          New-Item -ItemType Directory -Force native/bin | Out-Null
+          Copy-Item native/adblock-ffi/target/release/pluma_adblock.dll native/bin/
+      - name: Navegador
+        run: dotnet build src/Pluma -c Release -warnaserror
