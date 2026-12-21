@@ -182,6 +182,11 @@ public sealed class Session
     public List<TabGroup> Groups { get; set; } = [];
     public List<Space> Spaces { get; set; } = [];
     public string ActiveSpace { get; set; } = "";
+    /// <summary>Posición y tamaño de la ventana (x, y, ancho, alto) y si estaba maximizada.</summary>
+    public int[]? Window { get; set; }
+    public bool Maximized { get; set; }
+    /// <summary>El resto de ventanas abiertas (la primera es esta misma sesión).</summary>
+    public List<Session> Others { get; set; } = [];
     /// <summary>Pantallas divididas: por cada una, la proporción de cada panel.</summary>
     public Dictionary<int, float[]> SplitRatios { get; set; } = [];
 }
@@ -263,6 +268,7 @@ public static class Store
         // Direcciones internas de cuando el navegador se llamaba Pluma.
         s.NtpImage = s.NtpImage.Replace("https://pluma.data/", "https://jet.data/");
         foreach (var p in s.Panels) p.Url = p.Url.Replace("https://pluma.local/", "https://jet.local/");
+        if (s.ReaderFont is not ("serif" or "sans")) s.ReaderFont = "serif";
         s.ReaderSize = Math.Clamp(s.ReaderSize, 14, 26);
         s.ReaderWidth = Math.Clamp(s.ReaderWidth, 560, 900);
     }
@@ -311,8 +317,26 @@ public static class Store
         }
     }
     public static BookmarkNode BookmarkBar => Bookmarks.Children!.First(c => c.Id == "barra");
-    public static void SetBookmarks(BookmarkNode root) { _bookmarks = root; _ = Bookmarks; SaveBookmarks(); }
-    public static void SaveBookmarks() { if (_bookmarks != null) Write(Paths.File("marcadores.json"), _bookmarks, StoreJson.Default.BookmarkNode); }
+    public static void SetBookmarks(BookmarkNode root)
+    {
+        // Una página interna con datos viejos o a medias no puede dejar los marcadores sin sus carpetas base.
+        root.Children ??= [];
+        if (!root.Children.Any(c => c.Id == "barra")) root.Children.Insert(0, new BookmarkNode { Id = "barra", Type = "folder", Title = "Barra de marcadores", Children = [] });
+        if (!root.Children.Any(c => c.Id == "otros")) root.Children.Add(new BookmarkNode { Id = "otros", Type = "folder", Title = "Otros marcadores", Children = [] });
+        foreach (var c in root.Children) if (c.Type == "folder") c.Children ??= [];
+        _bookmarks = root;
+        SaveBookmarks();
+    }
+    public static void SaveBookmarks()
+    {
+        _bookmarkUrls = null;
+        if (_bookmarks != null) WriteSoon(Paths.File("marcadores.json"), _bookmarks, StoreJson.Default.BookmarkNode);
+    }
+
+    static HashSet<string>? _bookmarkUrls;
+    /// <summary>¿Está guardada esta dirección? (se consulta en cada repintado de la barra: va por índice).</summary>
+    public static bool IsBookmarked(string url) =>
+        (_bookmarkUrls ??= new HashSet<string>(AllLinks().Select(l => l.Url ?? ""), StringComparer.Ordinal)).Contains(url);
 
     public static IEnumerable<BookmarkNode> AllLinks(BookmarkNode? n = null)
     {
@@ -324,7 +348,7 @@ public static class Store
 
     static List<Note>? _notes;
     public static List<Note> Notes => _notes ??= Read(Paths.File("notas.json"), StoreJson.Default.ListNote) ?? [];
-    public static void SaveNotes(List<Note> notes) { _notes = notes; Write(Paths.File("notas.json"), notes, StoreJson.Default.ListNote); }
+    public static void SaveNotes(List<Note> notes) { _notes = notes; WriteSoon(Paths.File("notas.json"), notes, StoreJson.Default.ListNote); }
 
     static List<ClosedTab>? _closed;
     public static List<ClosedTab> Closed => _closed ??= Read(Paths.File("cerradas.json"), StoreJson.Default.ListClosedTab) ?? [];
@@ -333,8 +357,9 @@ public static class Store
         if (!url.StartsWith("http", StringComparison.Ordinal)) return;
         Closed.Insert(0, new ClosedTab { Url = url, Title = title, Closed = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
         if (Closed.Count > 100) Closed.RemoveRange(100, Closed.Count - 100);
-        Write(Paths.File("cerradas.json"), Closed, StoreJson.Default.ListClosedTab);
+        SaveClosed();
     }
+    public static void SaveClosed() => WriteSoon(Paths.File("cerradas.json"), Closed, StoreJson.Default.ListClosedTab);
 
     static List<DownloadItem>? _downloads;
     public static List<DownloadItem> Downloads => _downloads ??= Read(Paths.File("descargas.json"), StoreJson.Default.ListDownloadItem) ?? [];
@@ -342,7 +367,7 @@ public static class Store
     {
         if (_downloads == null) return;
         if (_downloads.Count > 200) _downloads.RemoveRange(200, _downloads.Count - 200);
-        Write(Paths.File("descargas.json"), _downloads, StoreJson.Default.ListDownloadItem);
+        WriteSoon(Paths.File("descargas.json"), _downloads, StoreJson.Default.ListDownloadItem);
     }
 
     // ------------------------------------------------------------------ historial (consultas de la página)
@@ -383,28 +408,93 @@ public static class Store
         Schedule();
     }
 
+    static bool _historyLoaded;
     static void EnsureHistory()
     {
-        if (_historyIndex.Count > 0 || _history.Count > 0) return;
+        // Una sola vez: si se volviera a leer con la lista vacía, un historial recién borrado reaparecería.
+        if (_historyLoaded) return;
+        _historyLoaded = true;
         _history = Read(Paths.File("historial.json"), StoreJson.Default.ListHistoryEntry) ?? [];
         foreach (var h in _history) _historyIndex[h.Url] = h;
     }
 
     static T? Read<T>(string path, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
     {
-        try { return System.IO.File.Exists(path) ? JsonSerializer.Deserialize(System.IO.File.ReadAllBytes(path), info) : default; }
-        catch { return default; }
+        if (!System.IO.File.Exists(path)) return default;
+        try { return JsonSerializer.Deserialize(System.IO.File.ReadAllBytes(path), info); }
+        catch (Exception ex)
+        {
+            // Archivo dañado (apagón, disco lleno…): se aparta para poder rescatarlo y se usa la copia anterior.
+            Program.LogError(ex);
+            try { System.IO.File.Copy(path, path + ".dañado", true); } catch { }
+            try { if (System.IO.File.Exists(path + ".bak")) return JsonSerializer.Deserialize(System.IO.File.ReadAllBytes(path + ".bak"), info); } catch { }
+            return default;
+        }
     }
 
-    static void Write<T>(string path, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
+    static readonly object _ioLock = new();
+    static readonly Dictionary<string, byte[]> _pending = [];
+    static Task _writer = Task.CompletedTask;
+
+    /// <summary>
+    /// Guarda en segundo plano (cerrar una pestaña o añadir un marcador nunca espera al disco). La copia
+    /// se hace ahora; si llegan varias del mismo archivo, solo se escribe la última. Flush() espera a que acabe.
+    /// </summary>
+    static void WriteSoon<T>(string path, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) =>
+        WriteSoon(path, JsonSerializer.SerializeToUtf8Bytes(value, info));
+
+    static void WriteSoon(string path, byte[] bytes)
+    {
+        lock (_pending)
+        {
+            _pending[path] = bytes;
+            if (_pending.Count == 1) _writer = _writer.ContinueWith(_ => Drain(), TaskScheduler.Default);
+        }
+    }
+
+    static void Drain()
+    {
+        for (int fails = 0; fails < 5;)
+        {
+            string path; byte[] bytes;
+            lock (_pending)
+            {
+                if (_pending.Count == 0) return;
+                (path, bytes) = _pending.First();
+            }
+            bool ok = WriteBytes(path, bytes);
+            lock (_pending)
+                if (ok && _pending.TryGetValue(path, out var now) && ReferenceEquals(now, bytes)) _pending.Remove(path); // si entretanto llegó otra versión, se escribe
+            if (!ok) { fails++; Thread.Sleep(200 * fails); }
+        }
+        lock (_pending) _pending.Clear(); // disco lleno o sin permiso: no insistir para siempre
+    }
+
+    static bool Write<T>(string path, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
+    {
+        try { return WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, info)); }
+        catch (Exception ex) { Program.Trace("guardar " + Path.GetFileName(path) + ": " + ex.Message); return false; } // cambió mientras se copiaba
+    }
+
+    /// <summary>Escritura atómica: o queda el archivo nuevo entero o el anterior, nunca uno a medias. False si no se pudo.</summary>
+    static bool WriteBytes(string path, byte[] bytes)
     {
         try
         {
-            var tmp = path + ".tmp";
-            System.IO.File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(value, info));
-            System.IO.File.Move(tmp, path, true);
+            lock (_ioLock)
+            {
+                var tmp = path + ".tmp";
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(bytes);
+                    fs.Flush(true);
+                }
+                if (System.IO.File.Exists(path)) System.IO.File.Replace(tmp, path, path + ".bak", true);
+                else System.IO.File.Move(tmp, path);
+            }
+            return true;
         }
-        catch { }
+        catch (Exception ex) { Program.Trace("guardar " + Path.GetFileName(path) + ": " + ex.Message); return false; }
     }
 
     public static void SaveSettingsSoon() { lock (_lock) _dirtySettings = true; Schedule(); }
@@ -425,9 +515,22 @@ public static class Store
             _dirtySettings = _dirtyHistory = false;
             if (h) snapshot = [.. _history];
         }
-        if (s) Write(Paths.File("ajustes.json"), Settings, StoreJson.Default.Settings);
-        if (h && snapshot != null) Write(Paths.File("historial.json"), snapshot, StoreJson.Default.ListHistoryEntry);
+        // Si algo cambia los datos justo mientras se escriben, no se pierde: se reintenta en un momento.
+        bool retry = false;
+        if (s && !Write(Paths.File("ajustes.json"), Settings, StoreJson.Default.Settings)) { lock (_lock) _dirtySettings = true; retry = true; }
+        if (h && snapshot != null && !Write(Paths.File("historial.json"), snapshot, StoreJson.Default.ListHistoryEntry)) { lock (_lock) _dirtyHistory = true; retry = true; }
+        if (retry && ++_retries < 5) Schedule(); else if (!retry) _retries = 0;
     }
+
+    /// <summary>Al salir: escribe lo que falte y espera a que termine.</summary>
+    public static void FlushAll()
+    {
+        Flush();
+        Task w;
+        lock (_pending) w = _writer;
+        try { w.Wait(5000); } catch { }
+    }
+    static int _retries;
 
     // ------------------------------------------------------------------ historial
 
@@ -462,8 +565,11 @@ public static class Store
         lock (_lock)
         {
             EnsureHistory();
-            if (_historyIndex.TryGetValue(url, out var e) && e.Title != title) { e.Title = title; _dirtyHistory = true; }
+            if (!_historyIndex.TryGetValue(url, out var e) || e.Title == title) return;
+            e.Title = title;
+            _dirtyHistory = true;
         }
+        Schedule();
     }
 
     /// <summary>Autocompletado en línea: primera URL del historial cuyo host empiece por lo tecleado.</summary>
@@ -505,8 +611,9 @@ public static class Store
             EnsureHistory();
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             return _history
-                .Where(e => Uri.TryCreate(e.Url, UriKind.Absolute, out _))
-                .GroupBy(e => new Uri(e.Url).Host)
+                .Select(e => (e, host: Uri.TryCreate(e.Url, UriKind.Absolute, out var u) ? u.Host : ""))
+                .Where(x => x.host.Length > 0)
+                .GroupBy(x => x.host, x => x.e)
                 .Select(g => (g.OrderByDescending(x => x.Visits).First(), score: g.Sum(x => x.Visits) / (1.0 + (now - g.Max(x => x.Last)) / 604800.0)))
                 .OrderByDescending(t => t.score)
                 .Take(n)
@@ -517,12 +624,46 @@ public static class Store
 
     public static void ClearHistory()
     {
-        lock (_lock) { _history.Clear(); _historyIndex.Clear(); _dirtyHistory = true; }
+        lock (_lock) { _historyLoaded = true; _history.Clear(); _historyIndex.Clear(); _dirtyHistory = true; }
         Schedule();
     }
 
     // ------------------------------------------------------------------ sesión
 
     public static Session? LoadSession() => Read(Paths.File("sesion.json"), StoreJson.Default.Session);
-    public static void SaveSession(Session s) => Write(Paths.File("sesion.json"), s, StoreJson.Default.Session);
+    static byte[] _lastSession = [];
+    /// <summary>Guarda la sesión solo si ha cambiado algo desde la última vez.</summary>
+    public static void SaveSession(Session s)
+    {
+        var now = JsonSerializer.SerializeToUtf8Bytes(s, StoreJson.Default.Session);
+        if (now.AsSpan().SequenceEqual(_lastSession)) return;
+        _lastSession = now;
+        WriteSoon(Paths.File("sesion.json"), now);
+    }
+
+    // ------------------------------------------------------------------ sugerencias de la barra de direcciones
+
+    /// <summary>Historial que encaja con todas las palabras escritas, lo más visitado y reciente primero.</summary>
+    public static List<HistoryEntry> Suggest(string typed, int max)
+    {
+        var words = typed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0) return [];
+        lock (_lock)
+        {
+            EnsureHistory();
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var found = new List<(HistoryEntry e, double score)>();
+            foreach (var e in _history)
+            {
+                bool all = true;
+                foreach (var w in words)
+                    if (!e.Url.Contains(w, StringComparison.OrdinalIgnoreCase) && !e.Title.Contains(w, StringComparison.OrdinalIgnoreCase)) { all = false; break; }
+                if (!all) continue;
+                double score = (1 + Math.Log(1 + e.Visits)) / (1 + (now - e.Last) / 1209600.0); // pierde la mitad en 2 semanas
+                if (Bare(e.Url).StartsWith(words[0], StringComparison.OrdinalIgnoreCase)) score *= 4;
+                found.Add((e, score));
+            }
+            return found.OrderByDescending(f => f.score).Take(max).Select(f => f.e).ToList();
+        }
+    }
 }

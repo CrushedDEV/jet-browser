@@ -131,7 +131,7 @@
   pre.fmt { margin: 8px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow: auto; color: var(--dim); }
   details.help summary { cursor: pointer; color: var(--accent); width: max-content; }
   .about { display: flex; align-items: center; gap: 14px; }
-  .about i { width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 600 20px/1 var(--font); font-style: normal; }
+  .about img { width: 40px; height: 40px; }
   .thumb { width: 56px; height: 34px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg) center/cover no-repeat; }
 
   @media (max-width: 760px) {
@@ -141,7 +141,7 @@
     .brand { display: none; }
     main { padding: 0 14px 80px; }
     .top { position: static; }
-    .row { flex-wrap: wrap; }
+    .row:not(.col) { flex-wrap: wrap; }
     .sbody { padding-left: 18px; }
   }
 </style>
@@ -852,9 +852,22 @@ function secMods() {
 }
 
 function secAcerca() {
+  const check = el('button', { type: 'button', class: 'btn', text: 'Buscar' });
+  check.addEventListener('click', async () => {
+    check.disabled = true;
+    try {
+      const r = await api('update.check');
+      if (r.newer) { check.replaceWith(el('a', { class: 'btn', href: r.url, target: '_blank', rel: 'noreferrer', text: 'Descargar Jet ' + r.latest })); toast('Hay una versión nueva'); }
+      else toast('Tienes la última versión');
+    } catch { toast('No se ha podido comprobar. ¿Hay conexión?'); }
+    check.disabled = false;
+  });
+  const link = (href, text) => el('a', { class: 'btn', href, target: '_blank', rel: 'noreferrer', text });
   return [card(
-    el('div', { class: 'row' }, el('div', { class: 'about' }, el('i', { text: 'P' }),
+    el('div', { class: 'row' }, el('div', { class: 'about' }, el('img', { src: 'jet.svg', alt: '' }),
       el('div', { class: 'txt' }, el('b', { text: 'Jet' + (INFO.version ? ' ' + INFO.version : '') }), el('small', { class: 'dim', style: 'display:block', text: 'Navegador ligero, privado y personalizable' })))),
+    row('Actualizaciones', 'Se comprueba solo cuando lo pides', check),
+    row('Código abierto', 'Licencia GPL-3.0: puedes verlo, cambiarlo y compartirlo', link(INFO.repo, 'Ver en GitHub')),
     row('Motor', INFO.engine || '—'),
   )];
 }
@@ -933,14 +946,24 @@ function build() {
   const order = SECTIONS.map((x) => x[0]);
   const io = new IntersectionObserver((entries) => {
     for (const en of entries) { if (en.isIntersecting) inBand.add(en.target.id); else inBand.delete(en.target.id); }
-    const id = order.find((x) => inBand.has(x));
-    if (!id) return;
-    for (const [k, a] of links) { if (k === id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); }
+    mark(atEnd() ? order[order.length - 1] : order.find((x) => inBand.has(x)));
   }, { rootMargin: '-80px 0px -70% 0px' });
+  // Al final de la página, las últimas secciones no llegan arriba: se marca la que se ha pedido o la última.
+  let asked = '';
+  const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  const mark = (id) => {
+    if (!id) return;
+    if (asked && atEnd()) id = asked;
+    for (const [k, a] of links) { if (k === id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); }
+  };
+  const onHash = () => { asked = decodeURIComponent(location.hash.slice(1)); if (!links.has(asked)) asked = ''; if (asked) requestAnimationFrame(() => mark(asked)); };
+  addEventListener('hashchange', onHash);
+  addEventListener('scroll', debounce(() => { if (atEnd()) mark(order[order.length - 1]); else asked = ''; }, 60), { passive: true });
   $$('#content section').forEach((s) => io.observe(s));
 
   const h = decodeURIComponent(location.hash.slice(1));
   if (h) { const t = document.getElementById(h); if (t) t.scrollIntoView(); }
+  onHash();
 }
 
 Promise.all([

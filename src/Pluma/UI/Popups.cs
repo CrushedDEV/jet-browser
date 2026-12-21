@@ -65,8 +65,21 @@ sealed class PopupPanel : Form
 
     public bool IsHover(Rectangle r) => r.Contains(_mouse);
 
-    protected override void OnMouseMove(MouseEventArgs e) { _mouse = e.Location; Invalidate(); base.OnMouseMove(e); }
-    protected override void OnMouseLeave(EventArgs e) { _mouse = new(-1, -1); Invalidate(); base.OnMouseLeave(e); }
+    // Solo se repinta al pasar de una zona pulsable a otra, no con cada movimiento del ratón.
+    int ZoneAt(Point p)
+    {
+        int mask = 17;
+        for (int i = 0; i < Clickables.Count; i++) if (Clickables[i].rect.Contains(p)) mask = mask * 31 + i;
+        return mask;
+    }
+    void MouseAt(Point p)
+    {
+        bool changed = ZoneAt(_mouse) != ZoneAt(p);
+        _mouse = p;
+        if (changed) Invalidate();
+    }
+    protected override void OnMouseMove(MouseEventArgs e) { MouseAt(e.Location); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { MouseAt(new(-1, -1)); base.OnMouseLeave(e); }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -134,7 +147,7 @@ partial class MainForm
             {
                 if (on) Store.Settings.ShieldsOff.Add(site); else Store.Settings.ShieldsOff.Remove(site);
                 Store.SaveSettingsSoon();
-                foreach (var t in _tabs) if (Adblock.SiteOf(t.Host) == site) { t.SiteScriptHost = ""; t.Core?.Reload(); }
+                foreach (var win in Windows) foreach (var t in win._tabs) if (Adblock.SiteOf(t.Host) == site) { t.SiteScriptHost = ""; t.ShieldsOff = on; t.Core?.Reload(); }
                 InvalidateToolbar();
             }));
 
@@ -192,15 +205,16 @@ partial class MainForm
         Store.SaveSettingsSoon();
         var anyCore = _tabs.FirstOrDefault(t => t.Core != null)?.Core;
         if (anyCore != null) ApplyColorScheme(anyCore);
-        foreach (var t in _tabs)
+        foreach (var t in Windows.SelectMany(w => w._tabs))
         {
             t.SiteScriptHost = ""; // la próxima navegación vuelve a registrar el script con el nuevo estado
             if (t.Core == null || t.IsNewTab) continue;
             bool on = global && !Store.Settings.DarkOff.Contains(Adblock.SiteOf(t.Host));
             try { t.Core.PostWebMessageAsJson(on ? "{\"t\":\"dark\",\"on\":true}" : "{\"t\":\"dark\",\"on\":false}"); } catch { }
+            SetBackdrop(t, t.Host);
             if (t.Core != null && t.Source() is { } src) RegisterSiteScript(t, src, t.Host);
         }
-        InvalidateToolbar();
+        foreach (var w in Windows) w.InvalidateToolbar();
     }
 
     // ------------------------------------------------------------------ menú principal
@@ -210,6 +224,7 @@ partial class MainForm
         var m = NewMenu();
         var t = ActiveTab;
         m.Items.Add(MenuItem("Nueva pestaña", () => NewTab(null, true), "Ctrl+T"));
+        m.Items.Add(MenuItem("Nueva ventana", () => OpenNewWindow(), "Ctrl+N"));
         m.Items.Add(MenuItem("Nueva ventana privada", () => OpenPrivateWindow(), "Ctrl+Mayús+N"));
         m.Items.Add(MenuItem("Reabrir pestaña cerrada", ReopenClosed, "Ctrl+Mayús+T"));
         m.Items.Add(new ToolStripSeparator());
@@ -231,7 +246,7 @@ partial class MainForm
         z.DropDownItems.Add(MenuItem("Alejar", () => { if (t?.Controller != null) t.Controller.ZoomFactor = Math.Max(0.25, t.Controller.ZoomFactor - 0.1); }, "Ctrl+-"));
         z.DropDownItems.Add(MenuItem("Restablecer", () => { if (t?.Controller != null) t.Controller.ZoomFactor = 1; }, "Ctrl+0"));
         m.Items.Add(z);
-        m.Items.Add(MenuItem("Buscar en la página", () => { t?.Controller?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); SendKeys.Send("^f"); }, "Ctrl+F"));
+        m.Items.Add(MenuItem("Buscar en la página", FindInPage, "Ctrl+F"));
         m.Items.Add(MenuItem("Imprimir…", () => t?.Core?.ShowPrintUI(CoreWebView2PrintDialogKind.Browser), "Ctrl+P"));
         var tools = MenuItem("Herramientas", () => { });
         tools.DropDownItems.Add(MenuItem("Captura de pantalla", () => Screenshot(false), "Ctrl+Mayús+S"));
@@ -261,23 +276,8 @@ partial class MainForm
         m.Items.Add(MenuItem("Ajustes", () => OpenInternal("ajustes.html"), "Ctrl+,"));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(MenuItem("Acerca de Jet", ShowAbout));
-        m.Items.Add(MenuItem("Salir", () => { foreach (var w in Windows.ToList()) w.Close(); }));
+        m.Items.Add(MenuItem("Salir", Quit));
         ShowMenu(m, PointToScreen(new Point(_rMenu.Right - S(260), _rMenu.Bottom + S(4))));
-    }
-
-    async void UpdateFiltersNow()
-    {
-        try
-        {
-            await Task.Run(() => Adblock.UpdateAsync(Paths.Adblock));
-            Store.Settings.FiltersUpdated = DateTime.UtcNow;
-            Store.SaveSettingsSoon();
-            MessageBox.Show(this, "Filtros actualizados.", "Jet", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, "No se pudieron actualizar los filtros:\n" + ex.Message, "Jet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
     }
 
     async void ClearBrowsingData()
@@ -292,7 +292,7 @@ partial class MainForm
     {
         var wv = _env?.BrowserVersionString ?? "?";
         MessageBox.Show(this,
-            "Jet 1.2 — navegador ligero\n\n" +
+            $"Jet {AppVersion} — navegador ligero de código abierto (GPL-3.0)\n{RepoUrl}\n\n" +
             $"Motor web: WebView2 (Chromium) {wv}\n" +
             "Escudos: adblock-rust, el motor de bloqueo de Brave (MPL-2.0),\n" +
             "con las listas de uBlock Origin, EasyList, EasyPrivacy y Brave.\n" +

@@ -9,7 +9,7 @@ partial class MainForm
 {
     const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCMOUSEMOVE = 0xA0, WM_NCLBUTTONDOWN = 0xA1,
         WM_NCLBUTTONUP = 0xA2, WM_NCLBUTTONDBLCLK = 0xA3, WM_NCMOUSELEAVE = 0x2A2, WM_MOVE = 0x3, WM_ACTIVATE = 0x6,
-        WM_SETTINGCHANGE = 0x1A;
+        WM_SETTINGCHANGE = 0x1A, WM_NCRBUTTONUP = 0xA5;
     const int HTCLIENT = 1, HTCAPTION = 2, HTMAXBUTTON = 9, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
     const int WS_CLIPCHILDREN = 0x02000000;
 
@@ -135,6 +135,12 @@ partial class MainForm
                 if (_maxBtnNcPressed) ToggleMaximize();
                 _maxBtnNcPressed = false; InvalidateChrome();
                 m.Result = 0;
+                return;
+            case WM_NCRBUTTONUP when m.WParam == HTCAPTION:
+                // Botón derecho en el hueco de la tira: el menú de Jet (el del sistema sigue en Alt+Espacio).
+                m.Result = 0;
+                var at = new Point((short)(m.LParam & 0xFFFF), (short)((m.LParam >> 16) & 0xFFFF));
+                BeginInvoke(() => ShowStripMenu(at));
                 return;
             case WM_SETTINGCHANGE:
                 base.WndProc(ref m);

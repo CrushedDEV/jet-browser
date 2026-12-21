@@ -32,6 +32,7 @@ partial class MainForm
         new("dividir", "Vista dividida", "Ctrl+Alt+D"),
         new("siguienteEspacio", "Espacio siguiente", "Ctrl+Alt+Right"),
         new("anteriorEspacio", "Espacio anterior", "Ctrl+Alt+Left"),
+        new("nuevaVentana", "Nueva ventana", "Ctrl+N"),
         new("ventanaPrivada", "Nueva ventana privada", "Ctrl+Shift+N"),
         new("historial", "Historial", "Ctrl+H"),
         new("marcadores", "Administrar marcadores", "Ctrl+Shift+O"),
@@ -41,6 +42,8 @@ partial class MainForm
         new("paleta", "Paleta de comandos", "Ctrl+K"),
         new("captura", "Captura de pantalla", "Ctrl+Shift+S"),
         new("capturaCompleta", "Captura de la página completa", "Ctrl+Alt+S"),
+        new("buscar", "Buscar en la página", ""),
+        new("imprimir", "Imprimir", ""),
         new("lector", "Modo lectura", "F9"),
         new("pip", "Vídeo flotante", "Alt+P"),
         new("panelLateral", "Panel lateral", "Ctrl+Shift+E"),
@@ -114,20 +117,50 @@ partial class MainForm
 
     bool HandleShortcut(Keys k)
     {
-        if (_capturingKeys) return false;
+        if (ShortcutFor(k) is not { } run) return false;
+        run();
+        return true;
+    }
+
+    /// <summary>Teclas que atiende el motor cuando el foco está en la web; aquí, cuando está en la barra de Jet.</summary>
+    bool HandleEngineKey(Keys k)
+    {
+        if (_capturingKeys || ActiveTab is not { Core: { } core, Controller: { } ctl }) return false;
+        switch (k)
+        {
+            case Keys.Control | Keys.F or Keys.F3: FindInPage(); return true;
+            case Keys.Control | Keys.P: core.ShowPrintUI(CoreWebView2PrintDialogKind.Browser); return true;
+            case Keys.F12 or Keys.Control | Keys.Shift | Keys.I: core.OpenDevToolsWindow(); return true;
+            case Keys.Control | Keys.Oemplus or Keys.Control | Keys.Add: ctl.ZoomFactor = Math.Min(5, ctl.ZoomFactor + 0.1); return true;
+            case Keys.Control | Keys.OemMinus or Keys.Control | Keys.Subtract: ctl.ZoomFactor = Math.Max(0.25, ctl.ZoomFactor - 0.1); return true;
+            case Keys.Control | Keys.D0 or Keys.Control | Keys.NumPad0: ctl.ZoomFactor = 1; return true;
+        }
+        return false;
+    }
+
+    /// <summary>Abre el buscador del motor (el de siempre: contador, siguiente y anterior).</summary>
+    void FindInPage()
+    {
+        if (ActiveTab?.Controller is not { } ctl) return;
+        EndEdit();
+        ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+        BeginInvoke(() => SendKeys.Send("^f"));
+    }
+
+    /// <summary>La acción de una combinación de teclas, o null si no es de Jet.</summary>
+    Action? ShortcutFor(Keys k)
+    {
+        if (_capturingKeys) return null;
         var key = k & Keys.KeyCode;
         bool ctrl = (k & Keys.Control) != 0, alt = (k & Keys.Alt) != 0;
         if (ctrl && !alt && key is >= Keys.D1 and <= Keys.D9)
         {
             var vis = _tabs.Where(t => t.SpaceId == _space).ToList();
-            if (vis.Count == 0) return true;
-            var t = key == Keys.D9 ? vis[^1] : vis[Math.Min(vis.Count - 1, key - Keys.D1)];
-            ActivateTab(_tabs.IndexOf(t));
-            return true;
+            int n = key == Keys.D9 ? vis.Count - 1 : key - Keys.D1;
+            return () => { if (n >= 0 && n < vis.Count) ActivateTab(_tabs.IndexOf(vis[n])); }; // como en Chrome: Ctrl+7 con 3 pestañas no hace nada
         }
-        if (key == Keys.Escape && _fullscreen && ActiveTab?.Core?.ContainsFullScreenElement != true) { SetFullscreen(false); return true; }
-        if (_keymap.TryGetValue(k, out var id)) { RunAction(id); return true; }
-        return false;
+        if (key == Keys.Escape && _fullscreen && ActiveTab?.Core?.ContainsFullScreenElement != true) return () => SetFullscreen(false);
+        return _keymap.TryGetValue(k, out var id) ? () => RunAction(id) : null;
     }
 
     public void RunAction(string id)
@@ -153,11 +186,14 @@ partial class MainForm
             case "dividir": ToggleSplit(); break;
             case "siguienteEspacio": CycleSpace(1); break;
             case "anteriorEspacio": CycleSpace(-1); break;
+            case "nuevaVentana": OpenNewWindow(); break;
+            case "buscar": FindInPage(); break;
+            case "imprimir": t?.Core?.ShowPrintUI(CoreWebView2PrintDialogKind.Browser); break;
             case "ventanaPrivada": OpenPrivateWindow(); break;
             case "historial": OpenInternal("historial.html"); break;
             case "marcadores": OpenInternal("marcadores.html"); break;
             case "anadirMarcador": if (!_rStar.IsEmpty) ShowBookmarkPopup(); break;
-            case "barraMarcadores": PatchSetting("bookmarksBar", Store.Settings.BookmarksBar == "siempre" ? "nunca" : "siempre"); break;
+            case "barraMarcadores": PatchSetting("bookmarksBar", Store.Settings.BookmarksBar == "siempre" ? "nueva" : "siempre"); break;
             case "descargas": ShowDownloadsPopup(); break;
             case "paleta": ShowPalette(); break;
             case "captura": Screenshot(false); break;
@@ -243,7 +279,7 @@ partial class MainForm
                     res.Add(("Historial", h.Title.Length > 0 ? h.Title : h.Url, h.Url, () => Navigate(u)));
                 }
             foreach (var (sec, name) in new[] { ("apariencia", "Apariencia y temas"), ("barra", "Barra de herramientas"), ("nueva", "Pestaña nueva"), ("pestanas", "Pestañas"),
-                         ("rendimiento", "Rendimiento"), ("privacidad", "Privacidad y seguridad"), ("sitios", "Permisos de sitios"), ("bloqueo", "Bloqueo de anuncios"),
+                         ("rendimiento", "Rendimiento"), ("privacidad", "Privacidad y seguridad"), ("sitios", "Permisos de sitios"), ("anuncios", "Bloqueo de anuncios"), ("buscador", "Buscador"), ("lector", "Modo lectura"), ("acerca", "Acerca de Jet"),
                          ("atajos", "Atajos y gestos"), ("panel", "Panel lateral"), ("sincronizacion", "Sincronización"), ("mods", "Mods y estilos") }.Where(x => Match(x.Item2)))
             {
                 var s = sec;
@@ -350,7 +386,7 @@ sealed class PaletteForm : Form
         var g = e.Graphics;
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         g.Clear(Theme.Popup);
-        using var gf = new Font("Segoe Fluent Icons", _owner.S(16), GraphicsUnit.Pixel);
+        using var gf = new Font("Segoe MDL2 Assets", _owner.S(16), GraphicsUnit.Pixel);
         TextRenderer.DrawText(g, "\uE721", gf, new Rectangle(_owner.S(14), _owner.S(16), _owner.S(26), _owner.S(28)), Theme.TextDim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         if (_items.Count == 0) return;
         using (var sp = new Pen(Theme.PopupBorder)) g.DrawLine(sp, 0, _owner.S(58), Width, _owner.S(58));

@@ -33,18 +33,6 @@ partial class MainForm
         BroadcastToInternal("theme", Theme.CssVarsJson());
     }
 
-    /// <summary>Otra copia de Jet (un enlace desde otra app, o abrir Jet otra vez) pide abrir algo aquí.</summary>
-    public static void OpenFromOtherInstance(string url)
-    {
-        var w = Windows.Where(x => !x.IsPrivate && !x.IsDisposed).OrderByDescending(x => x == Form.ActiveForm).FirstOrDefault()
-                ?? Windows.FirstOrDefault(x => !x.IsDisposed);
-        if (w == null) return;
-        if (w.WindowState == FormWindowState.Minimized) w.WindowState = FormWindowState.Normal;
-        w.Activate();
-        w.BringToFront();
-        w.NewTab(string.IsNullOrWhiteSpace(url) ? null : w.Resolve(url) ?? url, true);
-    }
-
     public static void ApplySettingsAll(bool fontsChanged = false)
     {
         foreach (var w in Windows.ToList()) w.ApplySettings(fontsChanged);

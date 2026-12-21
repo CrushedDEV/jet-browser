@@ -66,6 +66,12 @@ public static class Adblock
             if (File.Exists(dat))
             {
                 var e = AdblockNative.Deserialize(File.ReadAllBytes(dat));
+                if (e == 0 && dat == DatPath) // la copia actualizada está dañada: vale la que viene con Jet
+                {
+                    try { File.Delete(DatPath); } catch { }
+                    var own = Path.Combine(Paths.AppDir, "filtros", "motor.dat");
+                    if (File.Exists(own)) e = AdblockNative.Deserialize(File.ReadAllBytes(own));
+                }
                 if (e != 0 && File.Exists(res)) AdblockNative.UseResources(e, File.ReadAllBytes(res));
                 if (e != 0) Swap(e);
             }
@@ -147,8 +153,13 @@ public static class Adblock
         var dat = AdblockNative.Serialize(engine);
         log?.Invoke($"compilado: {sw.ElapsedMilliseconds} ms, {dat.Length / 1024} KB");
 
-        File.WriteAllBytes(Path.Combine(outDir, "motor.dat"), dat);
-        File.WriteAllBytes(Path.Combine(outDir, "resources.json"), resources);
+        // Primero a un archivo aparte: si el equipo se apaga a medias, los filtros de antes siguen enteros.
+        foreach (var (name, bytes) in new[] { ("motor.dat", dat), ("resources.json", resources) })
+        {
+            var path = Path.Combine(outDir, name);
+            File.WriteAllBytes(path + ".nuevo", bytes);
+            File.Move(path + ".nuevo", path, true);
+        }
 
         if (outDir == Paths.Adblock)
         {
@@ -310,6 +321,7 @@ public static class Adblock
 
     public static void AddUserRule(string rule)
     {
+        rule = rule.ReplaceLineEndings(" "); // una regla, una línea
         var text = File.Exists(RulesPath) ? File.ReadAllText(RulesPath) : "! Reglas propias de Jet (sintaxis de uBlock Origin)\n";
         if (!text.EndsWith('\n')) text += "\n";
         File.WriteAllText(RulesPath, text + rule + "\n");

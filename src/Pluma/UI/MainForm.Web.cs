@@ -12,6 +12,8 @@ partial class MainForm
     CoreWebView2Environment? _env;
     string _contentJs = "";
     readonly string _guardKey = "__pl" + Random.Shared.Next(100000, 999999);
+    /// <summary>Contraseña de esta ventana para los mensajes de páginas: solo la conoce el script de Jet, no la web.</summary>
+    readonly string _pageToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
     readonly HashSet<string> _allowOnce = new(StringComparer.OrdinalIgnoreCase);
     readonly System.Windows.Forms.Timer _sleepTimer = new() { Interval = 30_000 };
     static string? _contentJsCache;
@@ -22,10 +24,16 @@ partial class MainForm
         FormClosed += (_, _) => Windows.Remove(this);
         ApplyWindowColors();
         // Las pestañas de la sesión anterior se restauran "dormidas": solo la activa se carga.
-        bool first = Windows.Count == 1 && !IsPrivate;
-        var session = first && Store.Settings.RestoreSession && _startUrl == null ? Store.LoadSession() : null;
-        if (session?.Tabs.Count > 0) RestoreSession(session);
-        else _tabs.Add(new Tab { Url = _startUrl ?? NewTabUrl, SpaceId = _space });
+        bool first = !_started && !IsPrivate;
+        if (first) _started = true;
+        var startUrl = _startUrl == null ? null : Resolve(_startUrl) ?? _startUrl;
+        if (_restore?.Tabs.Count > 0)
+        {
+            RestoreSession(_restore);
+            // Abierto desde un enlace: se añade a lo que ya había, no lo sustituye.
+            if (startUrl != null) { _tabs.Add(new Tab { Url = startUrl, Title = "Cargando…", SpaceId = _space, Profile = CurrentSpace.Profile }); _active = _tabs.Count - 1; }
+        }
+        else _tabs.Add(new Tab { Url = startUrl ?? NewTabUrl, SpaceId = _space });
         if (_tabs.Count == 0) _tabs.Add(new Tab { Url = NewTabUrl, SpaceId = _space });
         if (_active < 0) _active = 0;
         // Primera vez: la bienvenida, delante de todo (la sesión, si la hay, queda detrás).
@@ -35,11 +43,68 @@ partial class MainForm
             if (_tabs.Count == 1 && _tabs[0].IsNewTab) _tabs[0] = w;
             else { _tabs.Insert(_active + 1, w); _active++; }
         }
+        _ready = true;
         LayoutChrome();
         Invalidate();
 
         _contentJs = _contentJsCache ??= await File.ReadAllTextAsync(Path.Combine(Paths.Assets, "content.js"));
         if (first) ApplyDohPref(); // antes de arrancar el motor (luego ya no lo relee)
+        try
+        {
+            _env = await GetEnvironment();
+            Program.Trace("entorno WebView2 listo");
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            if (MessageBox.Show(this, "Jet usa el motor WebView2 de Windows, y en este equipo no está instalado.\n\n¿Abrir la página de Microsoft para instalarlo? Es gratis.",
+                "Falta WebView2", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                OpenFile("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+            Close();
+            return;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "No se pudo iniciar el motor web (WebView2).\n\n" + ex.Message, "Jet", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+            return;
+        }
+        if (IsDisposed) return;
+        Adblock.EngineChanged += OnAdblockChanged;
+
+        // La activa ahora: puede haber cambiado mientras arrancaba el motor.
+        if (ActiveTab is not { } t0) return;
+        _space = t0.SpaceId;
+        LayoutContent(); // crea la vista activa (y sus compañeras si está dividida) y navega
+        Program.Trace("primera vista creada, navegando");
+        if (t0.IsNewTab) BeginEdit(true);
+
+        _sleepTimer.Tick += (_, _) => SleepIdleTabs();
+        _sleepTimer.Start();
+        ConfigureCompactPolling();
+        if (first) StartSyncTimer();
+        if (first) _ = PrefetchBookmarkIcons();
+
+        // Extensiones: el motor recuerda las instaladas; aquí solo se lee la lista para la barra.
+        for (int i = 0; AnyProfile == null; i++) { await Task.Delay(50); if (IsDisposed || i > 600) return; }
+        if (first) _ = Task.Run(Extensions.CleanTemp);
+        await LoadExtensionsAsync();
+        if (first) _ = UpdateExtensionsAsync();
+        Program.Trace("extensiones: " + string.Join(", ", _exts.Select(x => $"{x.Name} {x.Version} {(x.Enabled ? "on" : "off")}")));
+    }
+
+    static bool _started;
+    bool _ready; // las pestañas ya están en la lista (antes, guardar la sesión la vaciaría)
+
+    void OnAdblockChanged()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        try { BeginInvoke(() => { foreach (var t in _tabs) t.SiteScriptHost = ""; }); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>Un solo motor para todas las ventanas.</summary>
+    static Task<CoreWebView2Environment> GetEnvironment()
+    {
+        if (_envTask is { IsFaulted: false }) return _envTask;
         var opts = new CoreWebView2EnvironmentOptions
         {
             // process-per-site: las pestañas del mismo sitio comparten proceso (menos RAM).
@@ -50,39 +115,7 @@ partial class MainForm
             AreBrowserExtensionsEnabled = true,
             EnableTrackingPrevention = true,
         };
-        try
-        {
-            _env = await CoreWebView2Environment.CreateAsync(null, Paths.Profile, opts);
-            Program.Trace("entorno WebView2 listo");
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, "No se pudo iniciar el motor web (WebView2).\n\n" + ex.Message, "Jet", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
-            return;
-        }
-        Adblock.EngineChanged += () => { if (IsHandleCreated) BeginInvoke(() => { foreach (var t in _tabs) t.SiteScriptHost = ""; }); };
-
-        var t0 = _tabs[_active];
-        _space = t0.SpaceId;
-        await EnsureWebView(t0);
-        LayoutChrome(); // muestra la vista activa (y sus compañeras si está dividida)
-        await NavigateTab(t0, t0.Url);
-        Program.Trace("primera vista creada, navegando");
-        if (t0.IsNewTab) BeginEdit(true);
-        else t0.Controller?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
-
-        _sleepTimer.Tick += (_, _) => SleepIdleTabs();
-        _sleepTimer.Start();
-        ConfigureCompactPolling();
-        if (first) StartSyncTimer();
-        if (first) _ = PrefetchBookmarkIcons();
-
-        // Extensiones: el motor recuerda las instaladas; aquí solo se lee la lista para la barra.
-        _ = Task.Run(Extensions.CleanTemp);
-        await LoadExtensionsAsync();
-        _ = UpdateExtensionsAsync();
-        Program.Trace("extensiones: " + string.Join(", ", _exts.Select(x => $"{x.Name} {x.Version} {(x.Enabled ? "on" : "off")}")));
+        return _envTask = CoreWebView2Environment.CreateAsync(null, Paths.Profile, opts);
     }
 
     // ------------------------------------------------------------------ creación de vistas
@@ -99,13 +132,16 @@ partial class MainForm
             if (tab.Profile.Length > 0) co.ProfileName = tab.Profile; // espacio con cookies aparte
             if (IsPrivate) co.IsInPrivateModeEnabled = true;           // nada se guarda en disco
             var ctl = await _env.CreateCoreWebView2ControllerAsync(Handle, co);
+            if (IsDisposed || !_tabs.Contains(tab)) { ctl.Close(); return; } // cerrada mientras se creaba
             ctl.DefaultBackgroundColor = Theme.Content;
             ctl.IsVisible = false;
             ctl.Bounds = ContentRect;
             tab.Controller = ctl;
             tab.Core = ctl.CoreWebView2;
             Wire(tab);
+            if (tab.Muted) tab.Core.IsMuted = true; // silenciada antes de dormirse: sigue así
         }
+        catch (Exception ex) when (!IsDisposed) { Program.LogError(ex); }
         finally { tab.Creating = false; }
     }
 
@@ -131,7 +167,7 @@ partial class MainForm
         var fondos = Path.Combine(Paths.Root, "fondos");
         Directory.CreateDirectory(fondos);
         core.SetVirtualHostNameToFolderMapping("jet.data", fondos, CoreWebView2HostResourceAccessKind.Allow);
-        core.DownloadStarting += (_, e) => OnDownloadStarting(e);
+        core.DownloadStarting += (_, e) => OnDownloadStarting(tab, e);
         core.PermissionRequested += (_, e) => OnPermissionRequested(e);
 
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
@@ -140,21 +176,33 @@ partial class MainForm
         core.NavigationCompleted += (_, e) =>
         {
             tab.Loading = false;
+            if (!e.IsSuccess)
+            {
+                // Cancelada o convertida en descarga: la página de antes sigue ahí, y sus escudos también.
+                tab.TopUrl = core.Source;
+                tab.ShieldsOff = ShieldsOffFor(Uri.TryCreate(core.Source, UriKind.Absolute, out var su) ? su.Host : "");
+            }
             Program.Trace("navegación completada: " + core.Source);
             UpdateSpinner();
-            if (e.IsSuccess && !tab.IsNewTab && !tab.IsInternal && !IsPrivate) Store.AddVisit(core.Source, core.DocumentTitle);
+            if (e.IsSuccess && !tab.IsNewTab && !tab.IsInternal && !IsPrivate) { Store.AddVisit(core.Source, core.DocumentTitle); tab.LastVisit = core.Source.Split('#')[0]; }
             if (e.IsSuccess && !IsPrivate) MaybeProbeDecoders(core);
             if (e.IsSuccess) CaptureThumb(tab);
             if (tab.IsInternal && !tab.IsNewTab) _ = LoadFavicon(tab); // el icono de Jet, aunque el motor no avise
             InvalidateChrome();
         };
-        core.SourceChanged += (_, _) =>
+        core.SourceChanged += (_, e) =>
         {
             bool wasNew = tab.IsNewTab;
             tab.Url = core.Source;
-            tab.Readerable = false;
-            tab.ThemeColor = null;
-            _readerOn.Remove(tab);
+            if (e.IsNewDocument)
+            {
+                if (tab.Url != "about:blank") tab.Committed = true;
+                tab.Readerable = false;
+                tab.ThemeColor = null;
+                _readerOn.Remove(tab);
+            }
+            else if (!tab.IsInternal && !IsPrivate) RecordSoftVisit(tab, core);
+            SessionChanged();
             // Cambia lo que depende de la página: botón de tienda, estrella, barra de marcadores en la pestaña nueva…
             if (tab == ActiveTab) { LayoutChrome(); ApplyAdaptiveColor(); Invalidate(); }
             else if (wasNew != tab.IsNewTab) InvalidateTabs();
@@ -164,6 +212,8 @@ partial class MainForm
             var title = core.DocumentTitle;
             tab.Title = tab.IsNewTab ? "Nueva pestaña" : string.IsNullOrWhiteSpace(title) ? tab.Host : title;
             if (!tab.IsNewTab && !IsPrivate) Store.UpdateTitle(core.Source, title);
+            if (tab == ActiveTab) UpdateWindowTitle();
+            SessionChanged();
             InvalidateTabs();
         };
         core.DOMContentLoaded += (_, _) =>
@@ -179,14 +229,17 @@ partial class MainForm
         if (!tab.Floating)
         {
             core.NewWindowRequested += (_, e) => OnNewWindow(tab, e);
-            core.WindowCloseRequested += (_, _) => CloseTab(_tabs.IndexOf(tab));
+            core.WindowCloseRequested += (_, _) => BeginInvoke(() => CloseTab(_tabs.IndexOf(tab)));
         }
         core.WebMessageReceived += (_, e) => OnMessage(tab, e.Source, e.WebMessageAsJson, json => core.PostWebMessageAsJson(json), js => core.ExecuteScriptAsync(js), topFrame: true);
         core.FrameCreated += (_, e) => WireFrame(tab, e.Frame);
         core.ProcessFailed += (_, e) =>
         {
-            if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
-                BeginInvoke(() => core.Reload());
+            if (IsDisposed) return;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) BeginInvoke(RecoverEngine);
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) BeginInvoke(() => OnPageCrashed(tab));
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive && tab == ActiveTab)
+                BeginInvoke(() => Toast("Esta página no responde", "Recargar", () => tab.Core?.Reload())); // puede estar solo ocupada: decide el usuario
         };
         core.ContextMenuRequested += (_, e) => OnContextMenu(tab, core, e);
 
@@ -195,14 +248,14 @@ partial class MainForm
         {
             if (e.KeyEventKind is CoreWebView2KeyEventKind.KeyDown or CoreWebView2KeyEventKind.SystemKeyDown)
             {
-                var k = (Keys)e.VirtualKey | ModifierKeys;
-                if (HandleShortcut(k)) e.Handled = true;
+                // La acción se ejecuta al salir del aviso del motor: cerrar la pestaña aquí mismo la cerraría a media llamada.
+                if (ShortcutFor((Keys)e.VirtualKey | ModifierKeys) is { } run) { e.Handled = true; BeginInvoke(run); }
             }
         };
         ctl.GotFocus += (_, _) =>
         {
             if (_editing) BeginInvoke(EndEdit);
-            if (tab != ActiveTab) BeginInvoke(() => FocusTile(tab)); // vista dividida: la que tocas pasa a ser la activa
+            if (tab != ActiveTab && !tab.Floating) BeginInvoke(() => FocusTile(tab)); // vista dividida: la que tocas pasa a ser la activa
         };
     }
 
@@ -236,7 +289,7 @@ partial class MainForm
     {
         var items = e.MenuItems;
         for (int i = items.Count - 1; i >= 0; i--)
-            if (items[i].Name is "share" or "webCapture" or "webSelect") items.RemoveAt(i);
+            if (items[i].Name is "openLinkInNewWindow" or "share" or "webCapture" or "webSelect") items.RemoveAt(i);
         if (_env == null || tab.IsInternal) return;
         var target = e.ContextMenuTarget;
         CoreWebView2ContextMenuItem Item(string label, Action run)
@@ -250,9 +303,10 @@ partial class MainForm
         {
             var link = target.LinkUri;
             // Tras "Abrir en una pestaña nueva" / "ventana nueva" de Chromium
-            at = Math.Min(items.Count, 2);
+            at = Math.Min(items.Count, 1);
+            items.Insert(at++, Item("Abrir en una ventana nueva", () => { if (IsPrivate) OpenPrivateWindow(link); else OpenNewWindow(link); }));
             items.Insert(at++, Item("Abrir en vista flotante", () => OpenGlance(link, tab)));
-            items.Insert(at++, Item("Abrir en vista dividida", () => { _active = _tabs.IndexOf(tab); GlanceToSplit(link); }));
+            items.Insert(at++, Item("Abrir en vista dividida", () => { if (_tabs.IndexOf(tab) is >= 0 and var i) _active = i; GlanceToSplit(link); }));
             if (!IsPrivate) items.Insert(at++, Item("Abrir en una ventana privada", () => OpenPrivateWindow(link)));
         }
         if (target.HasSelection && target.SelectionText.Trim().Length > 0)
@@ -261,7 +315,7 @@ partial class MainForm
             items.Add(_env.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
             items.Add(Item("Guardar la selección en notas", () => AddToNotes(text, tab)));
         }
-        if (target.Kind == CoreWebView2ContextMenuTargetKind.Page && !target.HasSelection && !target.HasLinkUri)
+        if (!tab.Floating && target.Kind == CoreWebView2ContextMenuTargetKind.Page && !target.HasSelection && !target.HasLinkUri)
         {
             items.Add(_env.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
             if (tab.Readerable || _readerOn.Contains(tab)) items.Add(Item(_readerOn.Contains(tab) ? "Salir del modo lectura" : "Modo lectura", ToggleReader));
@@ -313,7 +367,7 @@ partial class MainForm
             tab.Favicon = bmp;
             // Copia pequeña para la barra de marcadores (máx. 96 sitios en memoria, ~1 KB cada uno).
             var host = tab.Host;
-            if (host.Length > 0 && !_favCache.ContainsKey(host))
+            if (host.Length > 0 && !IsPrivate && !_favCache.ContainsKey(host)) // las ventanas privadas no dejan rastro
             {
                 if (_favCache.Count >= 96) { var k = _favCache.Keys.First(); _favCache[k].Dispose(); _favCache.Remove(k); }
                 _favCache[host] = new Bitmap(bmp, S(16), S(16));
@@ -416,6 +470,7 @@ partial class MainForm
         tab.GotHello = false;
         // "Reducir animaciones" es para las webs; las pantallas de Jet (bienvenida, ajustes…) conservan las suyas.
         SyncReducedMotion(tab, host != "jet.local");
+        SetBackdrop(tab, host);
         // JavaScript por sitio (Información del sitio → JavaScript: Bloquear)
         bool js = SitePerm(host, "javascript") != "block";
         if (tab.Core != null && tab.Core.Settings.IsScriptEnabled != js) tab.Core.Settings.IsScriptEnabled = js;
@@ -434,7 +489,19 @@ partial class MainForm
             }
         }
         _ = RegisterSiteScript(tab, uri, host);
-        if (tab == ActiveTab) InvalidateChrome();
+        if (tab == ActiveTab) { _capturingKeys = false; InvalidateChrome(); }
+    }
+
+    /// <summary>
+    /// Fondo de las páginas que no ponen ninguno: blanco, que es lo que dan por hecho (su texto es negro).
+    /// Con el modo oscuro, el del tema: no hay destello y la página se aclara u oscurece entera.
+    /// </summary>
+    static void SetBackdrop(Tab tab, string host)
+    {
+        if (tab.Controller is not { } ctl) return;
+        bool dark = host == "jet.local" || (Store.Settings.Dark && !Store.Settings.DarkOff.Contains(Adblock.SiteOf(host)));
+        var c = dark ? Theme.Content : Color.White;
+        if (ctl.DefaultBackgroundColor.ToArgb() != c.ToArgb()) ctl.DefaultBackgroundColor = c;
     }
 
     /// <summary>
@@ -477,7 +544,7 @@ partial class MainForm
                 scriptlets = doc.RootElement.GetProperty("script").GetString() ?? "";
             }
         }
-        var cfg = $"{{\"h\":{JsonSerializer.Serialize(host, StoreJson.Default.String)},\"k\":\"{_guardKey}\",\"dark\":{(dark ? "true" : "false")},\"off\":{(tab.ShieldsOff ? "true" : "false")},\"perf\":{perf},{extra},\"c\":{cosmetic}}}";
+        var cfg = $"{{\"h\":{JsonSerializer.Serialize(host, StoreJson.Default.String)},\"k\":\"{_guardKey}\",\"tk\":\"{_pageToken}\",\"dark\":{(dark ? "true" : "false")},\"off\":{(tab.ShieldsOff ? "true" : "false")},\"perf\":{perf},{extra},\"c\":{cosmetic}}}";
         var sb = new StringBuilder(_contentJs.Length + cfg.Length + scriptlets.Length + 256);
         if (scriptlets.Length > 0)
         {
@@ -492,7 +559,7 @@ partial class MainForm
         if (tab.SiteScriptId != null) core.RemoveScriptToExecuteOnDocumentCreated(tab.SiteScriptId);
         tab.SiteScriptId = null;
         tab.SiteScriptHost = key;
-        if (Environment.GetEnvironmentVariable("PLUMA_TRACE") == "1") File.WriteAllText(Paths.File("ultimo-script.js"), sb.ToString());
+        if (Program.Tracing) File.WriteAllText(Paths.File("ultimo-script.js"), sb.ToString());
         var script = sb.ToString();
         tab.SiteScript = script;
         return tab.SiteScriptTask = Add();
@@ -541,6 +608,26 @@ partial class MainForm
         tab.Core?.Navigate(url);
     }
 
+    /// <summary>
+    /// Webs que cambian de página sin recargar (YouTube, X, GitHub…): también van al historial, si te quedas
+    /// en esa dirección al menos segundo y medio (las que la cambian sin parar, como los mapas, no lo llenan).
+    /// </summary>
+    static async void RecordSoftVisit(Tab tab, CoreWebView2 core)
+    {
+        try
+        {
+            var src = core.Source;
+            int hash = src.IndexOf('#');
+            var page = hash >= 0 ? src[..hash] : src;
+            if (page == tab.LastVisit) return;
+            await Task.Delay(1500);
+            if (tab.Core != core || core.Source != src || page == tab.LastVisit) return;
+            tab.LastVisit = page;
+            Store.AddVisit(src, core.DocumentTitle);
+        }
+        catch { } // cerrada entretanto
+    }
+
     // ------------------------------------------------------------------ mensajes página <-> navegador
 
     void OnMessage(Tab? tab, string source, string json, Action<string> reply, Func<string, Task<string>> exec, bool topFrame = true)
@@ -555,6 +642,7 @@ partial class MainForm
             bool internalPage = topFrame && source.StartsWith("https://jet.local/", StringComparison.Ordinal);
             if (t == "api") { if (internalPage) HandleApi(tab, root, reply); return; }
             if (tab == null) return;
+            bool Trusted() => root.TryGetProperty("tk", out var tk) && tk.ValueKind == JsonValueKind.String && tk.GetString() == _pageToken;
             switch (t)
             {
                 case "cid": // clases/ids nuevos en la página -> selectores genéricos a ocultar
@@ -589,10 +677,10 @@ partial class MainForm
                 case "mid":
                     tab.LastMiddleClick = DateTime.UtcNow;
                     break;
-                case "gesture":
+                case "gesture" when Trusted():
                     OnGesture(root.GetProperty("g").GetString() ?? "");
                     break;
-                case "glance" when Store.Settings.GlanceModifier != "off":
+                case "glance" when Store.Settings.GlanceModifier != "off" && Trusted():
                     {
                         var u = root.GetProperty("u").GetString() ?? "";
                         if (u.StartsWith("http", StringComparison.Ordinal)) OpenGlance(u, tab);
@@ -615,20 +703,21 @@ partial class MainForm
                 case "reader" when topFrame:
                     if (_readerOn.Contains(tab)) { _readerOn.Remove(tab); tab.Core?.Reload(); InvalidateToolbar(); }
                     break;
-                case "readerPrefs" when topFrame:
+                case "readerPrefs" when topFrame && _readerOn.Contains(tab):
                     {
                         var patch = new System.Text.Json.Nodes.JsonObject();
-                        if (root.TryGetProperty("font", out var f)) patch["readerFont"] = f.GetString();
+                        if (root.TryGetProperty("font", out var f) && f.ValueKind == JsonValueKind.String && f.GetString() is "serif" or "sans") patch["readerFont"] = f.GetString();
                         if (root.TryGetProperty("size", out var sz) && sz.TryGetInt32(out var size)) patch["readerSize"] = size;
                         if (root.TryGetProperty("width", out var w) && w.TryGetInt32(out var width)) patch["readerWidth"] = width;
                         Store.PatchSettings(patch);
                         break;
                     }
-                case "pick" when topFrame:
+                case "pick" when topFrame && _pickingIn == tab:
                     {
+                        _pickingIn = null;
                         var sel = root.GetProperty("sel").GetString() ?? "";
                         var site = Adblock.SiteOf(tab.Host);
-                        if (sel.Length > 0 && site.Length > 0 && !sel.Contains('\n'))
+                        if (sel.Length is > 0 and < 2000 && site.Length > 0 && !sel.AsSpan().ContainsAny('\n', '\r') && !sel.StartsWith('+') && !sel.StartsWith('^')) // solo selectores, nunca scripts
                         {
                             Adblock.AddUserRule(site + "##" + sel);
                             foreach (var w in Windows) foreach (var x in w._tabs) x.SiteScriptHost = "";
@@ -691,8 +780,14 @@ partial class MainForm
             e.NewWindow = tab.Core;
             e.Handled = true;
             if (!background) ActivateTab(_tabs.IndexOf(tab));
-            else { tab.HiddenSince = DateTime.UtcNow; LayoutTabs(); InvalidateTabs(); }
+            else
+            {
+                tab.HiddenSince = DateTime.UtcNow;
+                LayoutTabs(); InvalidateTabs();
+                if (_shown.Contains(tab)) LayoutContent(); // pulsada mientras se creaba
+            }
         }
+        catch (Exception ex) { Program.LogError(ex); }
         finally { def.Complete(); }
     }
 }

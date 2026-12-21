@@ -1,12 +1,12 @@
 # Componentes de terceros
 
-La licencia de Jet ([LICENSE](LICENSE)) **no** se aplica a estos componentes: cada uno conserva la
-suya. Jet no incluye en este repositorio los filtros de anuncios ya compilados; se descargan y se
+Jet se publica con la licencia [GPL-3.0](LICENSE). Estos componentes son de otros autores y cada uno
+conserva la suya, compatible con ella. Jet no incluye en este repositorio los filtros de anuncios ya compilados; se descargan y se
 generan al compilar (`tools/build-filters.ps1`) o en el primer arranque.
 
 | Componente | Uso en Jet | Licencia |
 |---|---|---|
-| [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (SDK NuGet `Microsoft.Web.WebView2`) | Motor web | Licencia del SDK de Microsoft |
+| [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (SDK NuGet `Microsoft.Web.WebView2`) | Motor web | BSD de 3 cláusulas (Microsoft). El motor en sí es un componente de Windows y no se distribuye con Jet |
 | [adblock-rust](https://github.com/brave/adblock-rust) (crate `adblock`) | Motor del bloqueador (`native/adblock-ffi`) | MPL-2.0 |
 | `serde`, `serde_json` | `native/adblock-ffi` | MIT / Apache-2.0 |
 | [Mozilla Readability](https://github.com/mozilla/readability) | Modo lectura (`src/Pluma/Assets/lector/Readability.js`) | Apache-2.0 (ver `LICENSE-Readability.md`) |
