@@ -28,6 +28,8 @@ public sealed class Settings
     /// <summary>Extensiones que el usuario ha quitado de la barra (por defecto se fijan).</summary>
     public HashSet<string> ExtUnpinned { get; set; } = [];
     public DateTime ExtUpdated { get; set; }
+    public bool AutoUpdate { get; set; } = true;
+    public DateTime UpdateChecked { get; set; }
 
     // Rendimiento
     /// <summary>YouTube solo con códecs que la tarjeta gráfica decodifica (nada de decodificar con la CPU).</summary>
@@ -283,7 +285,7 @@ public static class Store
         var cur = System.Text.Json.Nodes.JsonNode.Parse(SettingsJson())!.AsObject();
         foreach (var (k, v) in patch)
         {
-            if (k is "totalBlocked" or "filtersUpdated" or "extUpdated" or "perfHwDecode" or "perfHwDecodeEngine") continue;
+            if (k is "totalBlocked" or "filtersUpdated" or "extUpdated" or "updateChecked" or "perfHwDecode" or "perfHwDecodeEngine") continue;
             cur[k] = v?.DeepClone();
         }
         var next = cur.Deserialize(StoreJson.Default.Settings);

@@ -12,6 +12,7 @@
   (Ctrl+K), atajos y gestos, panel lateral, extensiones de la Chrome Web Store…
 - **Cómodo**: sugerencias al escribir, sesión que se recupera aunque se vaya la luz, varias ventanas,
   capturas, modo lectura, vídeo flotante, notas y sincronización con una carpeta tuya.
+- **Siempre al día**: las versiones nuevas se descargan de GitHub y se instalan al cerrar (se puede apagar).
 - **Privado**: Jet no recoge ningún dato tuyo. Lo que escribes en la barra no sale del equipo hasta que pulsas Intro.
 
 > **In English:** Jet is a fast, light, ad-free web browser for Windows, built with C# on WebView2 and

@@ -64,6 +64,7 @@ partial class MainForm
                     return "true";
                 }
             case "update.check": return await CheckUpdateAsync();
+            case "update.restart": BeginInvoke(RestartToUpdate); return "true";
             case "filters.update":
                 await Task.Run(() => Adblock.UpdateAsync(Paths.Adblock));
                 st.FiltersUpdated = DateTime.UtcNow; Store.SaveSettingsSoon();
@@ -363,20 +364,50 @@ partial class MainForm
 
     // ------------------------------------------------------------------ versión y novedades
 
-    public const string RepoUrl = "https://github.com/CrushedDEV/jet-browser";
-    public static string AppVersion => typeof(MainForm).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}" + (v.Build > 0 ? "." + v.Build : "") : "";
+    public const string RepoUrl = Updater.RepoUrl;
+    public static string AppVersion => Updater.Show(Updater.Current);
 
-    /// <summary>¿Hay una versión publicada más nueva? Solo cuando se pulsa el botón: Jet no llama a casa por su cuenta.</summary>
     static async Task<string> CheckUpdateAsync()
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Jet/" + AppVersion);
-        using var res = await http.GetAsync("https://api.github.com/repos/CrushedDEV/jet-browser/releases/latest");
-        if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return new JsonObject { ["newer"] = false, ["latest"] = "" }.ToJsonString(); // aún no hay ninguna
-        res.EnsureSuccessStatusCode();
-        var tag = (JsonNode.Parse(await res.Content.ReadAsStringAsync())?["tag_name"]?.GetValue<string>() ?? "").TrimStart('v', 'V');
-        bool newer = Version.TryParse(tag, out var latest) && Version.TryParse(AppVersion, out var mine) && latest > mine;
-        return new JsonObject { ["newer"] = newer, ["latest"] = tag, ["url"] = RepoUrl + "/releases/latest" }.ToJsonString();
+        var r = await Updater.CheckAsync();
+        return new JsonObject { ["newer"] = r.Newer, ["latest"] = r.Latest, ["ready"] = r.Ready, ["url"] = RepoUrl + "/releases/latest" }.ToJsonString();
+    }
+
+    /// <summary>Al poco de abrir y dos veces al día: si hay versión nueva se prepara sola. Se puede apagar en Ajustes → Acerca de.</summary>
+    static async Task AutoUpdateAsync()
+    {
+        _ = Task.Run(Updater.Clean);
+        await Task.Delay(Program.Tracing ? 3_000 : 40_000); // no compite con el arranque
+        Version? told = null;
+        while (true)
+        {
+            try
+            {
+                if (Store.Settings.AutoUpdate && (Program.Tracing || (DateTime.UtcNow - Store.Settings.UpdateChecked).TotalHours > 6))
+                {
+                    var r = await Updater.CheckAsync();
+                    Store.Settings.UpdateChecked = DateTime.UtcNow;
+                    Store.SaveSettingsSoon();
+                    Program.Trace($"actualización: última {r.Latest}, nueva {r.Newer}, preparada {r.Ready}");
+                }
+                if (Updater.Ready is { } v && v != told && Windows.LastOrDefault(w => !w.IsDisposed) is { } win)
+                {
+                    told = v;
+                    // Reiniciar recupera las pestañas; si el usuario no las guarda entre sesiones, no se le propone.
+                    if (Store.Settings.RestoreSession) win.Toast($"Jet {Updater.Show(v)} se instalará al cerrar", "Reiniciar ahora", win.RestartToUpdate);
+                    else win.Toast($"Jet {Updater.Show(v)} se instalará al cerrar");
+                }
+            }
+            catch (Exception ex) { Program.Trace("actualización: " + ex.Message); } // sin conexión: ya se mirará
+            await Task.Delay(TimeSpan.FromHours(12));
+        }
+    }
+
+    void RestartToUpdate()
+    {
+        Updater.Restart = true;
+        Quit();
+        if (Windows.Count > 0) Updater.Restart = false; // se ha echado atrás (descargas en curso)
     }
 
     // ------------------------------------------------------------------ avisos a las páginas internas
