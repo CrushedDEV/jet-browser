@@ -1027,7 +1027,7 @@ partial class MainForm
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.CloseReason == CloseReason.WindowsShutDown) { SaveSessions(); _quitting = true; Store.FlushAll(); return; } // Windows se apaga: sin preguntas
+        if (e.CloseReason == CloseReason.WindowsShutDown) { Updater.Postpone = true; SaveSessions(); _quitting = true; Store.FlushAll(); return; } // Windows se apaga: sin preguntas
         if (!_quitting && !_exitCleared && !ConfirmDownloads([this])) { e.Cancel = true; return; }
         if (!IsPrivate && !_exitCleared) SaveSessions(closing: this);
         // "Borrar al salir": se espera a que el motor borre (máx. 4 s) con la ventana ya oculta.

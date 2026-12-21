@@ -855,18 +855,22 @@ function secAcerca() {
   const check = el('button', { type: 'button', class: 'btn', text: 'Buscar' });
   check.addEventListener('click', async () => {
     check.disabled = true;
+    check.textContent = 'Buscando…';
     try {
       const r = await api('update.check');
-      if (r.newer) { check.replaceWith(el('a', { class: 'btn', href: r.url, target: '_blank', rel: 'noreferrer', text: 'Descargar Jet ' + r.latest })); toast('Hay una versión nueva'); }
+      if (r.ready) { check.replaceWith(el('button', { type: 'button', class: 'btn primary', text: 'Reiniciar e instalar', onclick: () => api('update.restart') })); toast('Jet ' + r.latest + ' está lista'); }
+      else if (r.newer) { check.replaceWith(el('a', { class: 'btn', href: r.url, target: '_blank', rel: 'noreferrer', text: 'Descargar Jet ' + r.latest })); toast('Hay una versión nueva'); }
       else toast('Tienes la última versión');
     } catch { toast('No se ha podido comprobar. ¿Hay conexión?'); }
     check.disabled = false;
+    check.textContent = 'Buscar';
   });
   const link = (href, text) => el('a', { class: 'btn', href, target: '_blank', rel: 'noreferrer', text });
   return [card(
     el('div', { class: 'row' }, el('div', { class: 'about' }, el('img', { src: 'jet.svg', alt: '' }),
       el('div', { class: 'txt' }, el('b', { text: 'Jet' + (INFO.version ? ' ' + INFO.version : '') }), el('small', { class: 'dim', style: 'display:block', text: 'Navegador ligero, privado y personalizable' })))),
-    row('Actualizaciones', 'Se comprueba solo cuando lo pides', check),
+    togRow('autoUpdate', 'Actualizar Jet automáticamente', 'Descarga las versiones nuevas de GitHub y las instala al cerrar'),
+    row('Buscar actualizaciones', 'Mira ahora si hay una versión nueva', check),
     row('Código abierto', 'Licencia GPL-3.0: puedes verlo, cambiarlo y compartirlo', link(INFO.repo, 'Ver en GitHub')),
     row('Motor', INFO.engine || '—'),
   )];

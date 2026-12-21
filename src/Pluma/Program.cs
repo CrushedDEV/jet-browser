@@ -40,6 +40,9 @@ static class Program
         // Jet ya abierto (p. ej. al pulsar un enlace en otra app): se le pasa la dirección y esta copia termina.
         if (SingleInstance.TrySendToRunning(startUrl ?? "")) return 0;
 
+        // Versión nueva preparada que no llegó a instalarse al cerrar (corte de luz, apagado de Windows).
+        if (Updater.Install()) { Updater.Launch(startUrl); return 0; }
+
         MigrateFromPluma();
         // Perfil de JIT persistente: el segundo arranque reutiliza lo aprendido.
         Directory.CreateDirectory(Paths.Root);
@@ -66,6 +69,9 @@ static class Program
         SingleInstance.Listen(msg => ui.Post(_ => MainForm.OpenFromOtherInstance(msg), null));
         Application.Run(_ctx);
         Store.FlushAll();
+        bool updated = Updater.Install();
+        if (Updater.Restart) Updater.Launch();
+        else if (updated) Trace("actualización instalada");
         return 0;
     }
 

@@ -16,7 +16,7 @@ public static class Sync
     static readonly string[] MachineKeys =
     [
         "totalBlocked", "filtersUpdated", "extUpdated", "perfHwDecode", "perfHwDecodeEngine", "syncFolder", "ntpImage", "extUnpinned",
-        "importRepaired", "welcomeDone",
+        "importRepaired", "welcomeDone", "updateChecked",
     ];
 
     /// <summary>Marcadores, notas y ajustes viven en el hilo de la interfaz: se leen y cambian siempre en él.</summary>

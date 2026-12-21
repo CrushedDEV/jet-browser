@@ -89,6 +89,7 @@ partial class MainForm
         if (first) _ = Task.Run(Extensions.CleanTemp);
         await LoadExtensionsAsync();
         if (first) _ = UpdateExtensionsAsync();
+        if (first) _ = AutoUpdateAsync();
         Program.Trace("extensiones: " + string.Join(", ", _exts.Select(x => $"{x.Name} {x.Version} {(x.Enabled ? "on" : "off")}")));
     }
 
