@@ -93,17 +93,32 @@ public static class SingleInstance
     /// <summary>True si había otra instancia y se le ha pasado el mensaje (esta debe terminar).</summary>
     public static bool TrySendToRunning(string message)
     {
-        try
+        // El que abre primero se queda el candado hasta que termina. Así dos Jet lanzados a la vez no usan los
+        // mismos datos, y sin otro Jet abierto no se espera nada (conectar a ciegas costaba 250 ms en cada arranque).
+        _mutex = new Mutex(false, PipeName);
+        for (int i = 0; i < 20; i++)
         {
-            using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            c.Connect(250);
-            var b = Encoding.UTF8.GetBytes(message);
-            c.Write(b, 0, b.Length);
-            c.Flush();
-            return true;
+            bool first;
+            try { first = _mutex.WaitOne(0); } catch (AbandonedMutexException) { first = true; }
+            if (first && !WaitNamedPipe(@"\\.\pipe\" + PipeName, 1)) return false;
+            try
+            {
+                AllowSetForegroundWindow(-1); // deja que la ventana abierta pase al frente
+                using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+                c.Connect(250);
+                var b = Encoding.UTF8.GetBytes(message);
+                c.Write(b, 0, b.Length);
+                c.Flush();
+                return true;
+            }
+            catch { if (first) return false; } // arrancando o cerrándose: se reintenta
         }
-        catch { return false; }
+        return false;
     }
+
+    static Mutex? _mutex;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WaitNamedPipe(string name, uint ms);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
     public static void Listen(Action<string> onMessage)
     {

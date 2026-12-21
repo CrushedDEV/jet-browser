@@ -66,8 +66,8 @@ partial class MainForm
             var value = doc.RootElement.GetProperty("result").TryGetProperty("value", out var v) ? v.GetString() ?? "" : "";
             if (value.StartsWith("av1=", StringComparison.Ordinal))
             {
-                st.PerfHwDecode = value;
-                st.PerfHwDecodeEngine = engine;
+                Store.Settings.PerfHwDecode = value; // no "st": los ajustes han podido cambiar durante la espera
+                Store.Settings.PerfHwDecodeEngine = engine;
                 Store.SaveSettingsSoon();
                 Program.Trace("decodificación por hardware: " + value);
                 foreach (var t in _tabs) t.SiteScriptHost = ""; // las próximas cargas usan el resultado

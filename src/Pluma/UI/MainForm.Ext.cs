@@ -262,6 +262,8 @@ partial class MainForm
             Store.Settings.ExtUnpinned.Remove(pkg.Id);
             Store.SaveSettingsSoon();
             await LoadExtensionsAsync();
+            // No se recarga nada por sorpresa: podría haber un formulario a medias.
+            Toast("Extensión instalada. En las páginas ya abiertas funcionará al recargarlas", "Recargar esta", () => ActiveTab?.Core?.Reload());
         }
         catch (Exception ex)
         {
@@ -269,8 +271,6 @@ partial class MainForm
             MessageBox.Show(this, "No se pudo instalar la extensión:\n" + ex.Message, "Jet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { SetInstallState(null); }
-        // Las páginas ya abiertas no tienen sus scripts: se recargan las que no son internas.
-        foreach (var t in _tabs) if (t.Core != null && !t.IsNewTab && t != ActiveTab) t.Core.Reload();
     }
 
     // ------------------------------------------------------------------ actualizaciones (cada 3 días, en segundo plano)
@@ -350,7 +350,7 @@ partial class MainForm
                 {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     if (e.Enabled) g.DrawImage(img, ir);
-                    else ControlPaint.DrawImageDisabled(g, new Bitmap(img, ir.Size), ir.X, ir.Y, Theme.Popup);
+                    else { using var small = new Bitmap(img, ir.Size); ControlPaint.DrawImageDisabled(g, small, ir.X, ir.Y, Theme.Popup); }
                 }
                 TextRenderer.DrawText(g, e.Name, fS, new Rectangle(ir.Right + S(12), row.Y, pin.X - ir.Right - S(16), row.Height),
                     e.Enabled ? Theme.Text : Theme.TextDim, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -392,13 +392,7 @@ partial class MainForm
     {
         var e = _exts.FirstOrDefault(x => x.Id == id);
         if (e == null) return;
-        var m = new ContextMenuStrip
-        {
-            Renderer = new DarkMenuRenderer(),
-            ShowImageMargin = false,
-            Font = new Font(_fUrl.FontFamily, Sf(13), GraphicsUnit.Pixel),
-            Padding = new Padding(S(4)),
-        };
+        var m = NewMenu();
         ToolStripMenuItem Item(string text, Action a, bool enabled = true)
         {
             var it = new ToolStripMenuItem(text) { ForeColor = Theme.Text, Padding = new Padding(S(6), S(5), S(6), S(5)), Enabled = enabled };
@@ -422,8 +416,7 @@ partial class MainForm
         m.Items.Add(Item("Ver en la Chrome Web Store", () => NewTab($"https://chromewebstore.google.com/detail/{e.Id}", true)));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("Quitar de Jet…", () => RemoveExtension(e.Id)));
-        m.Closed += (_, _) => BeginInvoke(m.Dispose);
-        m.Show(screen);
+        ShowMenu(m, screen);
     }
 
     async void SetExtensionEnabled(string id, bool on)

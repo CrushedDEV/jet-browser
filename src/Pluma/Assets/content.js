@@ -10,7 +10,10 @@
   const isTop = window === window.top;
   const full = host === CFG.h;              // marco del sitio principal: datos ya incluidos
   const wv = window.chrome && window.chrome.webview;
-  const send = (m) => { try { wv && wv.postMessage(m); } catch (e) { } };
+  // Se guarda la función original antes de que corra la página, y los mensajes van sin prototipo:
+  // así la web no puede espiar la clave (tk) con la que Jet distingue este script de una imitación.
+  const post = wv && wv.postMessage.bind(wv), bare = Object.setPrototypeOf, TK = CFG.tk;
+  const send = (m) => { try { if (post) { m.tk = TK; post(bare(m, null)); } } catch (e) { } };
   const doc = document;
   if (isTop && full) send({ t: 'up' });
 
@@ -237,7 +240,7 @@
     const flush = () => {
       flushTimer = 0;
       if (!generic || (!qC.length && !qI.length)) { qC = []; qI = []; return; }
-      if (seenC.size + seenI.size > 20000) return;
+      if (seenC.size + seenI.size > 20000) { generic = false; qC = []; qI = []; return; } // página que genera clases sin fin
       send({ t: 'cid', u: location.href, c: qC, i: qI });
       qC = []; qI = [];
     };
@@ -250,10 +253,10 @@
 
     const observer = new MutationObserver((records) => {
       for (const r of records) {
-        if (r.type === 'attributes') collect(r.target);
-        else for (const n of r.addedNodes) if (n.nodeType === 1) { scan(n); if (dark.on) dark.queue(n); }
+        if (r.type === 'attributes') { if (generic) collect(r.target); }
+        else for (const n of r.addedNodes) if (n.nodeType === 1) { if (generic) scan(n); if (dark.on) dark.queue(n); }
       }
-      if (!flushTimer) flushTimer = setTimeout(flush, doc.readyState === 'loading' ? 20 : 60);
+      if (!flushTimer && (qC.length || qI.length)) flushTimer = setTimeout(flush, doc.readyState === 'loading' ? 20 : 60);
       scheduleProcedural();
     });
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
@@ -410,6 +413,12 @@
     // ¿La página es clara? Muestrea varios puntos de la ventana.
     const isLight = () => {
       if (!doc.body) return null;
+      // Se mide la página tal cual es, sin los fondos que pone el propio modo oscuro.
+      const was = [prelude.disabled, darkSheet.disabled];
+      prelude.disabled = darkSheet.disabled = true;
+      try { return measure(); } finally { [prelude.disabled, darkSheet.disabled] = was; }
+    };
+    const measure = () => {
       const W = innerWidth, H = innerHeight, base = pageBg();
       let light = 0, n = 0;
       for (const [x, y] of [[.5, .5], [.25, .3], [.75, .3], [.5, .85], [.12, .6], [.88, .6], [.5, .12]]) {
@@ -463,6 +472,7 @@
       prelude.disabled = false; // evita el destello blanco mientras se decide
       doc.addEventListener('DOMContentLoaded', () => decide(false), { once: true });
       addEventListener('load', () => setTimeout(() => decide(true), 50), { once: true });
+      if (doc.readyState !== 'loading') decide(false); // el script llegó con la página ya leída
       setTimeout(() => { if (!decided) decide(false); }, 2500);
     }
     wv && wv.addEventListener('message', (ev) => {

@@ -27,8 +27,22 @@ partial class MainForm
 
     // ------------------------------------------------------------------ disposición
 
+    Rectangle _rTabsClip;   // hueco de la tira donde se ven las pestañas
+    bool _stripOverflow;    // no caben: la tira se desplaza para que la activa esté siempre a la vista
+    float _stripScroll;
+
+    void UpdateWindowTitle()
+    {
+        var t = ActiveTab;
+        var title = (t == null || t.IsNewTab ? "" : t.Title + " — ") + (IsPrivate ? "Jet (privada)" : "Jet");
+        if (Text != title) Text = title; // lo que se ve en la barra de tareas y en Alt+Tab
+    }
+
     void LayoutTabs()
     {
+        SessionChanged();
+        UpdateWindowTitle();
+        _stripOverflow = false;
         _visible = _tabs.Where(t => t.SpaceId == _space).ToList();
         foreach (var t in _tabs) t.Bounds = RectangleF.Empty;
         _groupChips.Clear();
@@ -73,6 +87,22 @@ partial class MainForm
             t.Bounds = new RectangleF(x, top, tw, h);
             x += tw + gap;
         }
+        _rTabsClip = new Rectangle(left, 0, Math.Max(0, right - left), S(StripH));
+        if (x - gap > right + 1)
+        {
+            _stripOverflow = true;
+            float max = x - gap - right;
+            if (ActiveTab is { } a && !a.Bounds.IsEmpty && !_draggingTab)
+            {
+                if (a.Bounds.X - _stripScroll < left) _stripScroll = a.Bounds.X - left;
+                if (a.Bounds.Right - _stripScroll > right) _stripScroll = a.Bounds.Right - right;
+            }
+            _stripScroll = Math.Clamp(_stripScroll, 0, max);
+            foreach (var t in _visible) if (!t.Bounds.IsEmpty) t.Bounds = t.Bounds with { X = t.Bounds.X - _stripScroll };
+            for (int i = 0; i < _groupChips.Count; i++) _groupChips[i] = (_groupChips[i].gid, _groupChips[i].r with { X = _groupChips[i].r.X - (int)_stripScroll });
+            x = right;
+        }
+        else _stripScroll = 0;
         int nb = S(28);
         _rNewTab = new Rectangle((int)(x + S(4)), top + (h - nb) / 2, nb, nb);
     }
@@ -99,6 +129,7 @@ partial class MainForm
         y += rowH + S(6);
 
         // Árbol: profundidad y ocultación de las hijas plegadas
+        _treeParents.Clear();
         var normal = _visible.Where(t => !t.Pinned).ToList();
         var byId = normal.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
         var index = normal.Select((t, i) => (t, i)).ToDictionary(p => p.t, p => p.i);
@@ -106,6 +137,7 @@ partial class MainForm
         foreach (var t in normal)
         {
             int d = 0; var p = Parent(t);
+            if (p != null) _treeParents.Add(p);
             while (p != null && d < 8) { d++; p = Parent(p); }
             t.Depth = Math.Min(d, 4);
         }
@@ -135,7 +167,8 @@ partial class MainForm
             : new Rectangle(r.Right - pad - S(30), r.Bottom - S(38), S(30), S(30));
     }
 
-    bool HasTreeChildren(Tab t) => Store.Settings.TreeTabs && _visible.Any(x => x.OpenerId == t.Id && !x.Pinned && x.GroupId == t.GroupId && _visible.IndexOf(x) > _visible.IndexOf(t));
+    readonly HashSet<Tab> _treeParents = []; // con hijas debajo; se calcula al colocar, no en cada pintado
+    bool HasTreeChildren(Tab t) => _treeParents.Contains(t);
 
     /// <summary>Coloca la vista (o vistas, si está dividida) en la zona de contenido.</summary>
     void LayoutContent()
@@ -147,7 +180,7 @@ partial class MainForm
         if (t != null)
         {
             var group = t.SplitId != 0 ? _visible.Where(x => x.SplitId == t.SplitId).Take(4).ToList() : [t];
-            if (group.Count < 2 || _rContent.Width < S(420)) group = [t];
+            if (group.Count < 2 || _rContent.Width < S(420) || (_fullscreen && t.Core?.ContainsFullScreenElement == true)) group = [t]; // un vídeo a pantalla completa ocupa toda
             var rc = _rContent;
             int gap = S(6);
             if (group.Count == 1) _tiles.Add((t, rc));
@@ -174,16 +207,9 @@ partial class MainForm
             shown = _tiles.Select(x => x.tab).ToList();
         }
         bool min = WindowState == FormWindowState.Minimized;
-        foreach (var old in _shown.Where(o => !shown.Contains(o)).ToList())
-        {
-            if (old.Controller != null)
-            {
-                old.Controller.IsVisible = false;
-                old.HiddenSince = DateTime.UtcNow;
-                try { old.Core!.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch { }
-            }
-            _shown.Remove(old);
-        }
+        // Primero se enseña la nueva y luego se esconde la anterior: el cambio de pestaña no parpadea.
+        var hide = _shown.Where(o => !shown.Contains(o)).ToList();
+        foreach (var old in hide) _shown.Remove(old);
         foreach (var (tab, r) in _tiles)
         {
             _shown.Add(tab);
@@ -200,6 +226,13 @@ partial class MainForm
             }
             else if (!tab.Creating) _ = CreateAndShow(tab);
         }
+        foreach (var old in hide)
+        {
+            old.HiddenSince = DateTime.UtcNow;
+            if (old.Controller == null) continue;
+            old.Controller.IsVisible = false;
+            try { old.Core!.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch { }
+        }
         _glance?.Reposition();
     }
 
@@ -209,6 +242,7 @@ partial class MainForm
         if (tab.Core == null) return;
         _ = NavigateTab(tab, tab.Url.Length > 0 ? tab.Url : NewTabUrl);
         if (_shown.Contains(tab)) LayoutContent();
+        if (tab == ActiveTab && !_editing && Form.ActiveForm == this) tab.Controller!.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
     }
 
     // ------------------------------------------------------------------ gestión básica
@@ -233,6 +267,8 @@ partial class MainForm
     int InsertAfterChildren(Tab parent)
     {
         int i = _tabs.IndexOf(parent) + 1;
+        if (i == 0) return _tabs.Count;                                    // la abrió un panel o la vista flotante
+        if (parent.Pinned) while (i < _tabs.Count && _tabs[i].Pinned) i++; // las fijadas no se separan
         while (i < _tabs.Count && _tabs[i].OpenerId == parent.Id) i++;
         return i;
     }
@@ -243,6 +279,12 @@ partial class MainForm
         var prev = ActiveTab;
         var tab = _tabs[index];
         if (tab.SpaceId != _space) { _space = tab.SpaceId; }
+        if (_fullscreen && prev != tab && prev?.Core?.ContainsFullScreenElement == true)
+        {
+            SetFullscreen(false); // el vídeo se queda en su pestaña, en su tamaño normal
+            _ = prev.Core.ExecuteScriptAsync("document.exitFullscreen && document.exitFullscreen()");
+        }
+        if (prev != tab) _capturingKeys = false; // se estaba grabando un atajo en Ajustes
         _active = index;
         if (_editing && prev != tab) EndEdit();
         tab.LastActive = DateTime.UtcNow;
@@ -270,9 +312,9 @@ partial class MainForm
         var tab = _tabs[index];
         if (!tab.IsNewTab && !IsPrivate)
         {
-            _closed.Push((tab.Url, tab.Title));
-            Store.AddClosed(tab.Core?.Source ?? tab.Url, tab.Title);
+            Store.AddClosed(tab.Source() ?? tab.Url, tab.Title);
         }
+        else if (!tab.IsNewTab) _closed.Push((tab.Url, tab.Title)); // ventana privada: solo en memoria
         bool wasActive = tab == ActiveTab;
         var activeBefore = ActiveTab;
         _tabs.RemoveAt(index);
@@ -281,9 +323,11 @@ partial class MainForm
         foreach (var c in _tabs.Where(c => c.OpenerId == tab.Id)) c.OpenerId = tab.OpenerId; // los hijos suben un nivel
         if (tab.SplitId != 0 && _tabs.Count(x => x.SplitId == tab.SplitId) == 1)
             foreach (var x in _tabs.Where(x => x.SplitId == tab.SplitId)) x.SplitId = 0;
-        tab.Controller?.Close();
-        tab.Favicon?.Dispose();
-        tab.Thumb?.Dispose();
+        CloseView(tab.Controller);
+        tab.Unload();
+        tab.Favicon?.Dispose(); tab.Favicon = null;
+        tab.Thumb?.Dispose(); tab.Thumb = null;
+        CleanGroups();
         _hover = default;
 
         var inSpace = _tabs.Where(t => t.SpaceId == _space).ToList();
@@ -321,7 +365,7 @@ partial class MainForm
     void ReopenClosed()
     {
         if (_closed.Count > 0) { var (url, _) = _closed.Pop(); NewTab(url, true); return; }
-        if (!IsPrivate && Store.Closed.Count > 0) { var c = Store.Closed[0]; Store.Closed.RemoveAt(0); NewTab(c.Url, true); }
+        if (!IsPrivate && Store.Closed.Count > 0) { var c = Store.Closed[0]; Store.Closed.RemoveAt(0); Store.SaveClosed(); NewTab(c.Url, true); }
     }
 
     void Navigate(string url)
@@ -340,7 +384,13 @@ partial class MainForm
         if (t.Loading) t.Core.Stop(); else t.Core.Reload();
     }
 
-    void ReloadHard() => ActiveTab?.Core?.ExecuteScriptAsync("location.reload()");
+    /// <summary>Recargar sin caché: todo se vuelve a pedir a la web, como Ctrl+F5 en Chrome.</summary>
+    async void ReloadHard()
+    {
+        if (ActiveTab?.Core is not { } core) return;
+        try { await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}"); }
+        catch { core.Reload(); }
+    }
 
     void ToggleMute(Tab t)
     {
@@ -350,7 +400,7 @@ partial class MainForm
 
     void UpdateSpinner()
     {
-        bool any = _tabs.Any(t => t.Loading && !t.IsNewTab && t.SpaceId == _space);
+        bool any = WindowState != FormWindowState.Minimized && _tabs.Any(t => t.Loading && !t.IsNewTab && t.SpaceId == _space);
         if (any && !_spinTimer.Enabled) _spinTimer.Start();
         else if (!any && _spinTimer.Enabled) { _spinTimer.Stop(); InvalidateTabs(); }
     }
@@ -518,7 +568,8 @@ partial class MainForm
                 int n = _tabs.Count(t => t.SpaceId == sp.Id);
                 if (n > 0 && MessageBox.Show(this, $"¿Eliminar «{sp.Name}» y cerrar sus {n} pestañas?", "Jet", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
                 var other = _spaces.First(s => s.Id != sp.Id);
-                foreach (var t in _tabs.Where(t => t.SpaceId == sp.Id).ToList()) { _tabs.Remove(t); _shown.Remove(t); t.Controller?.Close(); }
+                foreach (var t in _tabs.Where(t => t.SpaceId == sp.Id).ToList()) { _tabs.Remove(t); _shown.Remove(t); _readerOn.Remove(t); CloseView(t.Controller); t.Unload(); }
+                CleanGroups();
                 _spaces.Remove(sp);
                 _active = -1;
                 _space = "";
@@ -556,7 +607,12 @@ partial class MainForm
             {
                 target.Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : target.Name;
                 target.Icon = icon.Text.Trim();
-                if (sepProfile && target.Profile.Length == 0) target.Profile = "espacio-" + target.Id;
+                if (sepProfile && target.Profile.Length == 0)
+                {
+                    target.Profile = "espacio-" + target.Id;
+                    // Las que ya estaban abiertas pasan también al perfil nuevo (se recargan con sus cookies aparte).
+                    foreach (var t in _tabs.Where(t => t.SpaceId == target.Id)) { Discard(t); t.Profile = target.Profile; }
+                }
                 if (isNew) _spaces.Add(target);
                 pp.Close();
                 if (isNew) SwitchSpace(target.Id);
@@ -644,7 +700,7 @@ partial class MainForm
     {
         Renderer = new DarkMenuRenderer(),
         ShowImageMargin = false,
-        Font = new Font(_fUrl.FontFamily, Sf(13), GraphicsUnit.Pixel),
+        Font = _fMenu,
         Padding = new Padding(S(4)),
     };
 
@@ -709,6 +765,7 @@ partial class MainForm
         m.Items.Add(MenuItem("Recargar", () => t.Core?.Reload(), "Ctrl+R"));
         m.Items.Add(MenuItem("Duplicar", () => NewTab(t.Core?.Source ?? t.Url, true, t)));
         m.Items.Add(MenuItem(t.Pinned ? "Desfijar" : "Fijar", () => Pin(t, !t.Pinned)));
+        if (_tabs.Count > 1 && !IsPrivate) m.Items.Add(MenuItem("Mover a una ventana nueva", () => { var u = t.Source() ?? t.Url; int i = _tabs.IndexOf(t); if (i < 0) return; CloseTab(i); if (Store.Closed.Count > 0 && Store.Closed[0].Url == u) Store.Closed.RemoveAt(0); OpenNewWindow(u); }));
         bool muted = t.Muted;
         m.Items.Add(MenuItem(muted ? "Activar sonido del sitio" : "Silenciar sitio", () =>
         {
@@ -726,17 +783,14 @@ partial class MainForm
         m.Items.Add(grp);
         if (t.GroupId != 0) m.Items.Add(MenuItem("Quitar del grupo", () => { t.GroupId = 0; CleanGroups(); LayoutChrome(); Invalidate(); }));
 
-        if (_spaces.Count > 1 || true)
+        var spaces = MenuItem("Mover a un espacio", () => { });
+        foreach (var s in _spaces.Where(s => s.Id != t.SpaceId))
         {
-            var spaces = MenuItem("Mover a un espacio", () => { });
-            foreach (var s in _spaces.Where(s => s.Id != t.SpaceId))
-            {
-                var sid = s.Id;
-                spaces.DropDownItems.Add(MenuItem((s.Icon.Length > 0 ? s.Icon + "  " : "") + s.Name, () => MoveToSpace(t, sid)));
-            }
-            spaces.DropDownItems.Add(MenuItem("Espacio nuevo…", () => EditSpace(null)));
-            m.Items.Add(spaces);
+            var sid = s.Id;
+            spaces.DropDownItems.Add(MenuItem((s.Icon.Length > 0 ? s.Icon + "  " : "") + s.Name, () => MoveToSpace(t, sid)));
         }
+        spaces.DropDownItems.Add(MenuItem("Espacio nuevo…", () => EditSpace(null)));
+        m.Items.Add(spaces);
         if (t.SplitId != 0) m.Items.Add(MenuItem("Quitar de la vista dividida", () => Unsplit(t)));
         else if (t != ActiveTab) m.Items.Add(MenuItem("Ver junto a la pestaña actual", () => SplitWith(t)));
         m.Items.Add(new ToolStripSeparator());
@@ -760,6 +814,9 @@ partial class MainForm
         t.SpaceId = spaceId;
         t.GroupId = 0;
         t.SplitId = 0;
+        var profile = _spaces.FirstOrDefault(s => s.Id == spaceId)?.Profile ?? "";
+        if (profile != t.Profile) { Discard(t); t.Profile = profile; } // espacio con cookies aparte: se abre con las suyas
+        CleanGroups();
         if (t == ActiveTab)
         {
             var next = _tabs.Where(x => x.SpaceId == _space).OrderByDescending(x => x.LastActive).FirstOrDefault();
@@ -834,7 +891,7 @@ partial class MainForm
         if (!Store.Settings.HoverPreview || t.Core == null || t.IsNewTab || t.IsInternal) return;
         var src = t.Core.Source;
         await Task.Delay(1500);
-        if (t.Core == null || t.Core.Source != src || !_shown.Contains(t) || t.Controller?.IsVisible != true || WindowState == FormWindowState.Minimized) return;
+        if (IsDisposed || t.Core == null || t.Core.Source != src || !_shown.Contains(t) || t.Controller?.IsVisible != true || WindowState == FormWindowState.Minimized) return;
         try
         {
             using var ms = new MemoryStream();
@@ -880,7 +937,7 @@ partial class MainForm
             if (idle > discard) Discard(t);
             else if (idle > sleep && !t.Suspended)
             {
-                try { t.Suspended = await t.Core.TrySuspendAsync(); } catch { }
+                try { var ok = await t.Core.TrySuspendAsync(); t.Suspended = ok && !_shown.Contains(t); } catch { }
             }
         }
         if (st.RamLimitMb > 0) EnforceRamLimit(st.RamLimitMb);
@@ -890,10 +947,11 @@ partial class MainForm
     void Discard(Tab t)
     {
         if (t.Core == null) return;
-        t.Url = t.Core.Source;
-        t.Controller!.Close();
-        t.Controller = null; t.Core = null; t.SiteScriptId = null; t.SiteScriptHost = "";
-        t.Suspended = false;
+        t.Url = t.Source() ?? t.Url;
+        _shown.Remove(t);
+        _readerOn.Remove(t);
+        CloseView(t.Controller);
+        t.Unload();
     }
 
     /// <summary>Limitador de RAM (aproximado): duerme y luego descarga las pestañas ocultas más antiguas.</summary>
@@ -948,11 +1006,18 @@ partial class MainForm
 
     Session BuildSession()
     {
-        var s = new Session { Active = Math.Max(0, _active), Groups = [.. _groups], Spaces = [.. _spaces], ActiveSpace = _space };
+        var b = _fullscreen ? _preFullscreenBounds : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        var s = new Session
+        {
+            Active = Math.Max(0, _active), Groups = [.. _groups], Spaces = [.. _spaces], ActiveSpace = _space,
+            Window = [b.X, b.Y, b.Width, b.Height],
+            Maximized = (_fullscreen ? _preFullscreenState : WindowState) == FormWindowState.Maximized || (WindowState == FormWindowState.Minimized && _wasMaximized),
+        };
+        if (!Store.Settings.RestoreSession) return s; // sin recordar pestañas: solo el sitio de la ventana
         foreach (var t in _tabs)
             s.Tabs.Add(new SessionTab
             {
-                Url = t.Core?.Source ?? t.Url, Title = t.Title, Id = t.Id, Pinned = t.Pinned, Group = t.GroupId, Space = t.SpaceId,
+                Url = t.IsNewTab ? NewTabUrl : t.Source() is { Length: > 0 } src && src != "about:blank" ? src : t.Url, Title = t.Title, Id = t.Id, Pinned = t.Pinned, Group = t.GroupId, Space = t.SpaceId,
                 Opener = t.OpenerId, Split = t.SplitId, LastActive = new DateTimeOffset(t.LastActive).ToUnixTimeSeconds(),
             });
         foreach (var (k, v) in _splitRatios) if (_tabs.Any(t => t.SplitId == k)) s.SplitRatios[k] = v;
@@ -962,7 +1027,9 @@ partial class MainForm
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (!IsPrivate && Store.Settings.RestoreSession && !_exitCleared) Store.SaveSession(BuildSession());
+        if (e.CloseReason == CloseReason.WindowsShutDown) { SaveSessions(); _quitting = true; Store.FlushAll(); return; } // Windows se apaga: sin preguntas
+        if (!_quitting && !_exitCleared && !ConfirmDownloads([this])) { e.Cancel = true; return; }
+        if (!IsPrivate && !_exitCleared) SaveSessions(closing: this);
         // "Borrar al salir": se espera a que el motor borre (máx. 4 s) con la ventana ya oculta.
         if (NeedsExitClear && Windows.Count(w => !w.IsPrivate) == 1)
         {
@@ -973,8 +1040,10 @@ partial class MainForm
         }
         Store.SaveSettingsSoon();
         Store.Flush();
-        foreach (var t in _tabs) t.Controller?.Close();
         _glance?.Close();
+        foreach (var t in _tabs) { t.Controller?.Close(); t.Controller = null; t.Core = null; }
+        foreach (var c in _downloadViews) c.Close();
+        _downloadViews.Clear();
         foreach (var pnl in _panelViews.Values) pnl.ctl?.Close();
     }
 }

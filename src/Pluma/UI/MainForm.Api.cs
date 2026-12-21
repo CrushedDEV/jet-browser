@@ -21,7 +21,8 @@ partial class MainForm
         string? result = null, error = null;
         try { result = await Api(tab, m, a); }
         catch (Exception ex) { error = ex.Message; }
-        reply("{\"t\":\"api\",\"id\":" + id + (error != null ? ",\"e\":" + S2(error) : ",\"r\":" + (result ?? "null")) + "}");
+        try { reply("{\"t\":\"api\",\"id\":" + id + (error != null ? ",\"e\":" + S2(error) : ",\"r\":" + (result ?? "null")) + "}"); }
+        catch { } // la página se cerró antes de la respuesta
     }
 
     static string Str(JsonObject a, string k, string def = "") => a[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : def;
@@ -52,7 +53,7 @@ partial class MainForm
             case "app.info":
                 return new JsonObject
                 {
-                    ["version"] = "1.2", ["engine"] = _env?.BrowserVersionString ?? "", ["adblockLists"] = Adblock.Lists.Length,
+                    ["version"] = AppVersion, ["repo"] = RepoUrl, ["engine"] = _env?.BrowserVersionString ?? "", ["adblockLists"] = Adblock.Lists.Length,
                     ["filtersUpdated"] = st.FiltersUpdated == default ? "" : st.FiltersUpdated.ToLocalTime().ToString("d 'de' MMMM, HH:mm", new System.Globalization.CultureInfo("es-ES")),
                 }.ToJsonString();
             case "open":
@@ -62,6 +63,7 @@ partial class MainForm
                     if (a["newTab"]?.GetValue<bool>() == true) NewTab(url, true); else if (tab != null && _tabs.Contains(tab)) { ActivateTab(_tabs.IndexOf(tab)); Navigate(url); } else Navigate(url);
                     return "true";
                 }
+            case "update.check": return await CheckUpdateAsync();
             case "filters.update":
                 await Task.Run(() => Adblock.UpdateAsync(Paths.Adblock));
                 st.FiltersUpdated = DateTime.UtcNow; Store.SaveSettingsSoon();
@@ -84,6 +86,7 @@ partial class MainForm
                     var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     long since = Str(a, "range") switch { "hora" => now - 3600, "dia" => now - 86400, "semana" => now - 7 * 86400, _ => 0 };
                     Store.ClearHistorySince(since);
+                    if (since == 0) { Store.Closed.Clear(); Store.SaveClosed(); await Task.Run(ForgetIcons); }
                     return "true";
                 }
             case "closed.list":
@@ -101,6 +104,7 @@ partial class MainForm
                     if (root == null) return "false";
                     Store.SetBookmarks(root);
                     foreach (var w in Windows) { w.LayoutChrome(); w.Invalidate(); }
+                    BroadcastToInternal("bookmarks", "null", except: tab);
                     return "true";
                 }
             case "bookmarks.sources":
@@ -143,7 +147,7 @@ partial class MainForm
                 }
             case "bookmarks.exportHtml":
                 {
-                    using var dlg = new SaveFileDialog { FileName = "marcadores-pluma.html", Filter = "Página HTML|*.html", Title = "Exportar marcadores" };
+                    using var dlg = new SaveFileDialog { FileName = "marcadores-jet.html", Filter = "Página HTML|*.html", Title = "Exportar marcadores" };
                     if (dlg.ShowDialog(this) != DialogResult.OK) return "false";
                     await File.WriteAllTextAsync(dlg.FileName, Import.ExportHtml(), Encoding.UTF8);
                     return "true";
@@ -269,7 +273,7 @@ partial class MainForm
             case "rules.set":
                 {
                     await File.WriteAllTextAsync(Adblock.RulesPath, Str(a, "text"));
-                    int n = await Task.Run(Adblock.LoadUserRules);
+                    int n = await Task.Run(Adblock.LoadUserRules); // avisa a todas las ventanas (EngineChanged)
                     return new JsonObject { ["count"] = n }.ToJsonString();
                 }
             case "mods.list":
@@ -357,6 +361,24 @@ partial class MainForm
               ("toolbar", new JsonArray("atras", "adelante", "recargar", "extensiones", "oscuro"))], // brave
     };
 
+    // ------------------------------------------------------------------ versión y novedades
+
+    public const string RepoUrl = "https://github.com/CrushedDEV/jet-browser";
+    public static string AppVersion => typeof(MainForm).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}" + (v.Build > 0 ? "." + v.Build : "") : "";
+
+    /// <summary>¿Hay una versión publicada más nueva? Solo cuando se pulsa el botón: Jet no llama a casa por su cuenta.</summary>
+    static async Task<string> CheckUpdateAsync()
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Jet/" + AppVersion);
+        using var res = await http.GetAsync("https://api.github.com/repos/CrushedDEV/jet-browser/releases/latest");
+        if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return new JsonObject { ["newer"] = false, ["latest"] = "" }.ToJsonString(); // aún no hay ninguna
+        res.EnsureSuccessStatusCode();
+        var tag = (JsonNode.Parse(await res.Content.ReadAsStringAsync())?["tag_name"]?.GetValue<string>() ?? "").TrimStart('v', 'V');
+        bool newer = Version.TryParse(tag, out var latest) && Version.TryParse(AppVersion, out var mine) && latest > mine;
+        return new JsonObject { ["newer"] = newer, ["latest"] = tag, ["url"] = RepoUrl + "/releases/latest" }.ToJsonString();
+    }
+
     // ------------------------------------------------------------------ avisos a las páginas internas
 
     void BroadcastToInternal(string name, string dataJson, Tab? except = null)
@@ -422,7 +444,9 @@ partial class MainForm
             if (template == null) state.Remove("dns_over_https"); // por defecto: el motor decide (modo automático)
             else state["dns_over_https"] = new JsonObject { ["mode"] = "secure", ["templates"] = template };
             if (state["dns_over_https"]?.ToJsonString() == current) return;
-            File.WriteAllText(path, state.ToJsonString());
+            // Atómico: este archivo guarda también la clave que cifra cookies y contraseñas; no puede quedar a medias.
+            File.WriteAllText(path + ".jet", state.ToJsonString());
+            File.Move(path + ".jet", path, true);
         }
         catch (Exception ex) { Program.Trace("doh: " + ex.Message); }
     }
@@ -431,16 +455,16 @@ partial class MainForm
 
     async Task ClearData(bool history, bool cookies, bool cache, bool downloads)
     {
-        if (history) { Store.ClearHistory(); Store.Closed.Clear(); }
+        if (history) { Store.ClearHistory(); Store.Closed.Clear(); Store.SaveClosed(); ForgetIcons(); foreach (var w in Windows) w._closed.Clear(); }
         if (downloads) { Store.Downloads.Clear(); Store.SaveDownloads(); }
-        var profile = _tabs.FirstOrDefault(t => t.Core != null)?.Core?.Profile;
-        if (profile == null) return;
+        // Todos los perfiles cargados: los espacios con cookies aparte también se borran.
+        var profiles = Windows.Append(this).Distinct().SelectMany(w => w._tabs).Where(t => t.Core != null).GroupBy(t => t.Profile).Select(g => g.First().Core!.Profile).ToList();
         CoreWebView2BrowsingDataKinds kinds = 0;
         if (cookies) kinds |= CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage;
         if (cache) kinds |= CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage;
         if (history) kinds |= CoreWebView2BrowsingDataKinds.BrowsingHistory;
         if (downloads) kinds |= CoreWebView2BrowsingDataKinds.DownloadHistory;
-        if (kinds != 0) await profile.ClearBrowsingDataAsync(kinds);
+        if (kinds != 0) foreach (var profile in profiles) try { await profile.ClearBrowsingDataAsync(kinds); } catch (Exception ex) { Program.LogError(ex); }
     }
 
     bool _exitCleared;

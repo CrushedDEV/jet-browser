@@ -72,6 +72,32 @@ partial class MainForm
         }
     }
 
+    static readonly HashSet<string> _favChecked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Icono ya guardado de un sitio (memoria o disco), sin pedir nada a la red: para pestañas dormidas.</summary>
+    Bitmap? SavedIcon(string host)
+    {
+        if (host.Length == 0) return null;
+        if (_favCache.TryGetValue(host, out var b)) return b;
+        if (!_favChecked.Add(host)) return null;
+        var file = Path.Combine(FavDir, host + ".png");
+        if (!File.Exists(file)) return null;
+        try { using var s = File.OpenRead(file); using var img = Image.FromStream(s); return _favCache[host] = new Bitmap(img, S(16), S(16)); } catch { return null; }
+    }
+
+    /// <summary>Al borrar el historial se borran también los iconos guardados de webs que no son marcadores (delatan qué has visitado).</summary>
+    static void ForgetIcons()
+    {
+        try
+        {
+            if (!Directory.Exists(FavDir)) return;
+            var keep = Store.AllLinks().Select(l => Uri.TryCreate(l.Url, UriKind.Absolute, out var u) ? u.Host : "").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in Directory.GetFiles(FavDir, "*.png"))
+                if (!keep.Contains(Path.GetFileNameWithoutExtension(f))) try { File.Delete(f); } catch { }
+        }
+        catch { }
+    }
+
     // Iconos de los marcadores: en memoria → en disco (favicons\<host>.png) → se descargan una vez de la propia web.
     static readonly string FavDir = Path.Combine(Paths.Root, "favicons");
     static readonly HashSet<string> _favTried = new(StringComparer.OrdinalIgnoreCase);
@@ -100,12 +126,15 @@ partial class MainForm
             if (!IsDisposed) Favicon(l.Url); // los que faltan se piden (máx. 4 a la vez)
     }
 
+    /// <summary>Versión del motor instalado: nada de anunciarse como un Chrome antiguo (algunas webs lo rechazan).</summary>
+    static string ChromeMajor => _envTask is { IsCompletedSuccessfully: true } t ? t.Result.BrowserVersionString.Split('.')[0] : "143";
+
     static async Task<byte[]?> Get(string url)
     {
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36");
+            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ChromeMajor + ".0.0.0 Safari/537.36");
             using var res = await _favHttp!.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             if (!res.IsSuccessStatusCode || (res.Content.Headers.ContentLength ?? 0) > 2_000_000) return null;
             var b = await res.Content.ReadAsByteArrayAsync();
@@ -309,7 +338,7 @@ partial class MainForm
         var folders = new List<BookmarkNode>();
         void Collect(BookmarkNode f) { foreach (var c in f.Children ?? []) if (c.Type == "folder") { folders.Add(c); Collect(c); } }
         Collect(Store.Bookmarks);
-        var current = folders.FirstOrDefault(f => f.Children!.Contains(n)) ?? Store.BookmarkBar;
+        var current = folders.FirstOrDefault(f => f.Children?.Contains(n) == true) ?? Store.BookmarkBar;
 
         var p = new PopupPanel(this, new Size(S(340), S(214)));
         var fT = new Font(_fUrl.FontFamily, Sf(15), FontStyle.Bold, GraphicsUnit.Pixel);
@@ -322,7 +351,7 @@ partial class MainForm
         {
             n.Title = name.Text.Trim().Length > 0 ? name.Text.Trim() : n.Title;
             var target = folders.ElementAtOrDefault(folder.SelectedIndex) ?? current;
-            if (target != current) { current.Children!.Remove(n); target.Children!.Add(n); }
+            if (target != current) { current.Children?.Remove(n); (target.Children ??= []).Add(n); }
             Store.SaveBookmarks();
             BookmarksChanged();
         }
@@ -351,19 +380,35 @@ partial class MainForm
 
     sealed class Download
     {
-        public required CoreWebView2DownloadOperation Op;
+        public CoreWebView2DownloadOperation? Op; // null = de otra sesión
+        public CoreWebView2Controller? View;      // la vista que la empezó
         public string Name = "", Path = "";
         public long Received, Total;
         public string State = "en curso"; // en curso | ok | error | cancelado
     }
     readonly List<Download> _downloads = [];
+    readonly List<CoreWebView2Controller> _downloadViews = []; // vistas ya cerradas que siguen vivas hasta acabar su descarga
+
+    /// <summary>Cierra una vista. Si tiene una descarga a medias, la esconde y la cierra al terminar: cerrar la pestaña no corta la descarga.</summary>
+    internal void CloseView(CoreWebView2Controller? view)
+    {
+        if (view == null) return;
+        if (IsDisposed || !_downloads.Any(d => d.View == view && d.State == "en curso")) { view.Close(); return; }
+        view.IsVisible = false;
+        view.ParentWindow = Handle;
+        view.CoreWebView2.IsMuted = true;
+        view.CoreWebView2.Navigate("about:blank"); // la página en sí ya no hace falta
+        _downloadViews.Add(view);
+    }
     DateTime _dlPaint;
 
-    void OnDownloadStarting(CoreWebView2DownloadStartingEventArgs e)
+    void OnDownloadStarting(Tab tab, CoreWebView2DownloadStartingEventArgs e)
     {
+        // Enlace de descarga que se abre en pestaña nueva: la pestaña se quedaría en blanco, sobra.
+        bool blank = !tab.Floating && !tab.Committed && tab.OpenerId != 0;
         e.Handled = true; // sin la ventana de descargas de Edge: Jet muestra la suya
         var op = e.DownloadOperation;
-        var d = new Download { Op = op, Path = e.ResultFilePath, Name = System.IO.Path.GetFileName(e.ResultFilePath), Total = (long)(op.TotalBytesToReceive ?? 0) };
+        var d = new Download { Op = op, Path = e.ResultFilePath, View = tab.Controller, Name = System.IO.Path.GetFileName(e.ResultFilePath), Total = (long)(op.TotalBytesToReceive ?? 0) };
         _downloads.Insert(0, d);
         op.BytesReceivedChanged += (_, _) =>
         {
@@ -380,6 +425,7 @@ partial class MainForm
                 _ => "en curso",
             };
             d.Path = op.ResultFilePath;
+            d.Received = Math.Max(d.Received, op.BytesReceived); // las pequeñas acaban sin avisar del progreso
             if (d.State != "en curso" && !IsPrivate)
             {
                 Store.Downloads.Insert(0, new DownloadItem { Url = op.Uri, Path = d.Path, Total = d.Received, State = d.State, When = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
@@ -387,9 +433,26 @@ partial class MainForm
             }
             if (d.State == "ok") Toast($"Descargado: {d.Name}", "Mostrar", () => ShowInFolder(d.Path));
             InvalidateToolbar(); _popup?.Invalidate();
+            if (d.State != "en curso" && d.View is { } view && _downloadViews.Contains(view) && !_downloads.Any(x => x.View == view && x.State == "en curso"))
+            {
+                _downloadViews.Remove(view);
+                BeginInvoke(view.Close);
+            }
         };
+        if (blank) BeginInvoke(() => CloseBlankTab(tab));
         LayoutChrome(); InvalidateToolbar();
         ShowDownloadsPopup();
+    }
+
+    void CloseBlankTab(Tab tab)
+    {
+        int i = _tabs.IndexOf(tab);
+        if (i < 0 || tab.Committed) return;
+        var opener = _tabs.FirstOrDefault(t => t.Id == tab.OpenerId);
+        bool was = tab == ActiveTab;
+        tab.Url = ""; // no cuenta como "cerrada recientemente"
+        CloseTab(i);
+        if (was && opener != null) ActivateTab(_tabs.IndexOf(opener));
     }
 
     void PaintDownloadsButton(Graphics g, Rectangle r)
@@ -410,16 +473,22 @@ partial class MainForm
     {
         var anchor = _tools.FirstOrDefault(x => x.id == "descargas").r;
         var fT = new Font(_fUrl.FontFamily, Sf(15), FontStyle.Bold, GraphicsUnit.Pixel);
-        int rows = Math.Max(1, Math.Min(6, _downloads.Count));
+        // Las de esta sesión y, si caben, las últimas de antes.
+        var older = IsPrivate ? [] : Store.Downloads.Where(x => !_downloads.Any(d => d.Path == x.Path)).DistinctBy(x => x.Path).Take(6).Select(x => new Download
+        {
+            Path = x.Path, Name = Path.GetFileName(x.Path), Received = x.Total, Total = x.Total,
+            State = x.State == "ok" && !File.Exists(x.Path) ? "borrado" : x.State,
+        }).ToList();
+        int rows = Math.Max(1, Math.Min(6, _downloads.Count + older.Count));
         var p = new PopupPanel(this, new Size(S(360), S(56) + rows * S(52) + S(50)));
         p.FormClosed += (_, _) => fT.Dispose();
         p.PaintContent = (g, pp) =>
         {
             int pad = S(16), w = pp.ClientSize.Width, y = S(50);
             TextRenderer.DrawText(g, "Descargas", fT, new Rectangle(pad, S(12), w, S(28)), Theme.Text, TextFormatFlags.VerticalCenter);
-            if (_downloads.Count == 0)
-                TextRenderer.DrawText(g, "No hay descargas en esta sesión.", _fTab, new Rectangle(pad, y, w - pad * 2, S(40)), Theme.TextDim, TextFormatFlags.VerticalCenter);
-            foreach (var d in _downloads.Take(6).ToList())
+            if (_downloads.Count + older.Count == 0)
+                TextRenderer.DrawText(g, "Aquí verás lo que descargues.", _fTab, new Rectangle(pad, y, w - pad * 2, S(40)), Theme.TextDim, TextFormatFlags.VerticalCenter);
+            foreach (var d in _downloads.Concat(older).Take(rows).ToList())
             {
                 var row = new Rectangle(S(6), y, w - S(12), S(48));
                 var action = new Rectangle(row.Right - S(36), row.Y + S(9), S(30), S(30));
@@ -431,6 +500,7 @@ partial class MainForm
                 {
                     "ok" => FmtSize(d.Received) + " · Completada",
                     "cancelado" => "Cancelada",
+                    "borrado" => "Ya no está en la carpeta",
                     "error" => "Error en la descarga",
                     _ => d.Total > 0 ? $"{FmtSize(d.Received)} de {FmtSize(d.Total)} · {100 * d.Received / Math.Max(1, d.Total)} %" : FmtSize(d.Received),
                 };
@@ -444,7 +514,7 @@ partial class MainForm
                 if (hoverAction) FillRound(g, action, Theme.Pressed, S(15));
                 TextRenderer.DrawText(g, d.State == "en curso" ? "\uE711" : G.Folder, _fGlyphS, action, Theme.Icon, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 var dd = d;
-                pp.Clickables.Add((action, () => { if (dd.State == "en curso") dd.Op.Cancel(); else ShowInFolder(dd.Path); }));
+                pp.Clickables.Add((action, () => { if (dd.State == "en curso") dd.Op?.Cancel(); else ShowInFolder(dd.Path); }));
                 pp.Clickables.Add((row, () => { if (dd.State == "ok") { OpenFile(dd.Path); pp.Close(); } }));
                 y += S(52);
             }
@@ -525,6 +595,7 @@ partial class MainForm
         bool dark = st.Dark && !st.DarkOff.Contains(Adblock.SiteOf(t.Host));
         var prefs = $"{{\"font\":\"{st.ReaderFont}\",\"size\":{st.ReaderSize},\"width\":{st.ReaderWidth},\"accent\":\"{Theme.Hex(Theme.Accent)}\"," +
                     (dark ? "\"bg\":\"#1b1c20\",\"text\":\"#e6e6ea\",\"dim\":\"#9a9dab\"}" : "\"bg\":\"#fbf9f5\",\"text\":\"#1f1f22\",\"dim\":\"#6b6b72\"}");
+        if (t.Core == null) return; // cerrada mientras se cargaba el lector
         // El modo oscuro de Jet invertiría la página de lectura: se desactiva en esta vista.
         try { t.Core.PostWebMessageAsJson("{\"t\":\"dark\",\"on\":false}"); } catch { }
         var r = await t.Core.ExecuteScriptAsync(_readabilityJs + "\n;" + _lectorJs.TrimEnd() + "(" + prefs + ");");
@@ -604,6 +675,13 @@ partial class MainForm
     void LayoutPanelBar()
     {
         _panelIcons.Clear();
+        // La vista del panel abierto ocupa su zona; a pantalla completa o en modo compacto no hay zona: se esconde.
+        if (_openPanel != null && _panelViews.TryGetValue(_openPanel.Url, out var v) && v.ctl != null)
+        {
+            bool show = !_rPanel.IsEmpty;
+            if (show) v.ctl.Bounds = _rPanel;
+            if (v.ctl.IsVisible != show) v.ctl.IsVisible = show;
+        }
         if (_rPanelBar.IsEmpty) return;
         int x = _rPanelBar.X + (_rPanelBar.Width - S(34)) / 2, y = _rPanelBar.Y + S(8);
         var list = new List<WebPanel> { NotesPanel };
@@ -614,9 +692,6 @@ partial class MainForm
             y += S(40);
         }
         _panelIcons.Add((null, new Rectangle(x, y + S(4), S(34), S(34)))); // "+" añade la web actual
-        // La vista del panel abierto ocupa su zona.
-        if (_openPanel != null && _panelViews.TryGetValue(_openPanel.Url, out var v) && v.ctl != null)
-            v.ctl.Bounds = _rPanel;
     }
 
     void PaintPanelBar(Graphics g)
@@ -677,7 +752,7 @@ partial class MainForm
             var core = ctl.CoreWebView2;
             core.Settings.IsStatusBarEnabled = false;
             if (p.Mobile)
-                core.Settings.UserAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
+                core.Settings.UserAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ChromeMajor + ".0.0.0 Mobile Safari/537.36";
             core.NewWindowRequested += (_, e) => { e.Handled = true; var u = e.Uri; BeginInvoke(() => NewTab(u, true)); };
             core.FaviconChanged += async (_, _) =>
             {
@@ -691,14 +766,14 @@ partial class MainForm
                 }
                 catch { }
             };
-            if (_openPanel?.Url != p.Url) { ctl.Close(); return; }
+            if (IsDisposed || _openPanel?.Url != p.Url || _panelViews.TryGetValue(p.Url, out var other) && other.ctl != null) { ctl.Close(); return; }
             var tab = WireExternal(ctl, ""); // escudos y modo oscuro también en los paneles
             _ = NavigateTab(tab, p.Url);
             v = (ctl, DateTime.MaxValue, false);
             _panelViews[p.Url] = v;
         }
         v.ctl!.Bounds = _rPanel;
-        v.ctl.IsVisible = true;
+        v.ctl.IsVisible = !_rPanel.IsEmpty;
         if (v.suspended) { try { v.ctl.CoreWebView2.Resume(); } catch { } }
         _panelViews[p.Url] = (v.ctl, DateTime.MaxValue, false);
         v.ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
@@ -724,7 +799,7 @@ partial class MainForm
         {
             if (v.ctl == null || v.hidden == DateTime.MaxValue) continue;
             var idle = DateTime.UtcNow - v.hidden;
-            if (idle > TimeSpan.FromMinutes(15)) { v.ctl.Close(); _panelViews.Remove(url); }
+            if (idle > TimeSpan.FromMinutes(15)) { CloseView(v.ctl); _panelViews.Remove(url); }
             else if (idle > TimeSpan.FromMinutes(2) && !v.suspended)
             {
                 try { if (await v.ctl.CoreWebView2.TrySuspendAsync()) _panelViews[url] = (v.ctl, v.hidden, true); } catch { }
@@ -838,7 +913,7 @@ partial class MainForm
         if (value == "ask") perms.Remove(key); else perms[key] = value;
         if (perms.Count == 0) map.Remove(site);
         Store.SaveSettingsSoon();
-        foreach (var t in _tabs.Where(t => Adblock.SiteOf(t.Host) == site)) t.SiteScriptHost = "";
+        foreach (var w in Windows) foreach (var t in w._tabs.Where(t => Adblock.SiteOf(t.Host) == site)) t.SiteScriptHost = "";
     }
 
     string SitePerm(string host, string key) =>
@@ -846,7 +921,8 @@ partial class MainForm
 
     async void ClearSiteData(string site)
     {
-        var core = _tabs.FirstOrDefault(t => t.Core != null)?.Core;
+        if (site.Length == 0) return;
+        var core = (ActiveTab?.Core ?? _tabs.FirstOrDefault(t => t.Core != null)?.Core); // el perfil del espacio en uso
         if (core == null) return;
         foreach (var origin in new[] { "https://" + site, "https://www." + site, "http://" + site })
         {
@@ -855,19 +931,26 @@ partial class MainForm
         try
         {
             var cm = core.CookieManager;
-            foreach (var u in new[] { "https://" + site, "https://www." + site })
-                foreach (var c in await cm.GetCookiesAsync(u)) cm.DeleteCookie(c);
+            foreach (var c in await cm.GetCookiesAsync("")) // todas: también las de sus subdominios (cuenta., m., api.…)
+            {
+                var d = c.Domain.TrimStart('.');
+                if (d.Equals(site, StringComparison.OrdinalIgnoreCase) || d.EndsWith("." + site, StringComparison.OrdinalIgnoreCase)) cm.DeleteCookie(c);
+            }
         }
         catch { }
     }
 
     // ================================================================== bloquear un elemento
 
+    Tab? _pickingIn; // solo la página donde se ha pedido puede proponer una regla
+
     async void StartPicker()
     {
         var t = ActiveTab;
         if (t?.Core == null || t.IsNewTab || t.IsInternal) return;
+        _pickingIn = t;
         _pickerJs ??= await File.ReadAllTextAsync(Path.Combine(Paths.Assets, "picker.js"));
+        if (t.Core == null) return;
         await t.Core.ExecuteScriptAsync(_pickerJs.TrimEnd() + "(\"" + Theme.Hex(Theme.Accent) + "\");");
         t.Controller?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
     }
@@ -909,7 +992,7 @@ partial class MainForm
         box.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; done = true; ok(box.Text); p.Close(); }
-            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; p.Close(); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; done = true; p.Close(); } // Esc: sin cambios
         };
         p.FormClosed += (_, _) => { if (!done) ok(box.Text); };
         p.PaintContent = (g, pp) => TextRenderer.DrawText(g, title, _fTab, new Rectangle(S(16), S(12), S(268), S(26)), Theme.Text, TextFormatFlags.VerticalCenter);
@@ -980,10 +1063,16 @@ sealed class GlanceForm : Form
             core.WindowCloseRequested += (_, _) => BeginInvoke(Close);
             Layout2();
             var tab = _owner.WireExternal(_ctl, _profile); // escudos, modo oscuro y estilos, como en una pestaña
+            _ctl.AcceleratorKeyPressed += (_, a) =>
+            {
+                // Esc cierra la vista (si hay un vídeo a pantalla completa, primero sale de él).
+                if ((Keys)a.VirtualKey == Keys.Escape && a.KeyEventKind == CoreWebView2KeyEventKind.KeyDown && !core.ContainsFullScreenElement) { a.Handled = true; BeginInvoke(Close); }
+            };
             await _owner.NavigateExternal(tab, _url);
+            if (IsDisposed) return;
             _ctl.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
         }
-        catch { Close(); }
+        catch { if (!IsDisposed) Close(); }
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); Layout2(); }
@@ -996,7 +1085,7 @@ sealed class GlanceForm : Form
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         g.Clear(Theme.Popup);
         using var f = new Font("Segoe UI", _owner.S(13), GraphicsUnit.Pixel);
-        using var gf = new Font("Segoe Fluent Icons", _owner.S(14), GraphicsUnit.Pixel);
+        using var gf = new Font("Segoe MDL2 Assets", _owner.S(14), GraphicsUnit.Pixel);
         var title = _ctl?.CoreWebView2?.DocumentTitle is { Length: > 0 } t ? t : _url;
         TextRenderer.DrawText(g, title, f, new Rectangle(_owner.S(14), 0, _rOpen.X - _owner.S(20), Bar), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         void Btn(Rectangle r, string glyph, int i)
@@ -1022,7 +1111,7 @@ sealed class GlanceForm : Form
         else if (_rClose.Contains(e.Location)) Close();
     }
 
-    protected override void OnFormClosed(FormClosedEventArgs e) { _ctl?.Close(); _ctl = null; base.OnFormClosed(e); }
+    protected override void OnFormClosed(FormClosedEventArgs e) { _owner.CloseView(_ctl); _ctl = null; base.OnFormClosed(e); }
 }
 
 /// <summary>Aviso breve abajo en el centro (sin robar el foco). Se va solo.</summary>

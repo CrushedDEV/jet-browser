@@ -59,11 +59,13 @@ static class Program
         Trace("main: winforms listo");
         // Varias ventanas (la privada es otra ventana): la aplicación acaba al cerrar la última.
         _ctx = new ApplicationContext();
-        var main = new MainForm(startUrl);
-        main.Show();
-        SingleInstance.Listen(msg => { try { main.BeginInvoke(() => MainForm.OpenFromOtherInstance(msg)); } catch { } });
+        MainForm.OpenInitialWindows(startUrl);
+        // En cualquier ventana que siga abierta (la primera puede haberse cerrado).
+        var ui = SynchronizationContext.Current!;
+        Sync.Ui = ui;
+        SingleInstance.Listen(msg => ui.Post(_ => MainForm.OpenFromOtherInstance(msg), null));
         Application.Run(_ctx);
-        Store.Flush();
+        Store.FlushAll();
         return 0;
     }
 
@@ -92,7 +94,7 @@ static class Program
         catch { /* Pluma abierto o sin permiso: Jet empieza con datos nuevos y Pluma queda intacto */ }
     }
 
-    static void LogError(Exception? ex)
+    public static void LogError(Exception? ex)
     {
         if (ex == null) return;
         try

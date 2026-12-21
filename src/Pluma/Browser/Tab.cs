@@ -35,8 +35,12 @@ sealed class Tab
     public Color? ThemeColor;    // color de la web (meta theme-color)
     public bool Readerable;      // la página admite modo lectura
     public string Profile = "";  // perfil del motor (según el espacio)
-    public bool Floating;
-    public bool ReducedMotion;   // estado aplicado de "Reducir animaciones" en esta vista        // vista flotante o panel lateral: escudos y modo oscuro, pero no es una pestaña
+    public bool Floating;        // vista flotante o panel lateral: escudos y modo oscuro, pero no es una pestaña
+    public bool ReducedMotion;   // estado aplicado de "Reducir animaciones" en esta vista
+    public bool Committed;       // ya ha mostrado algún documento (una descarga en pestaña nueva no llega a hacerlo)
+    public string LastVisit = "";  // última dirección anotada en el historial
+    public int Crashes;
+    public DateTime LastCrash;
 
     /// <summary>URL de la navegación principal en curso (para distinguirla de iframes).</summary>
     public string PendingNav = "";
@@ -55,6 +59,15 @@ sealed class Tab
     // Disposición en la tira o lista de pestañas (en píxeles).
     public RectangleF Bounds;
     public float AnimX = float.NaN;
+
+    /// <summary>La vista ya no existe (descargada o motor caído): la pestaña queda dormida con su dirección.</summary>
+    public void Unload()
+    {
+        Controller = null; Core = null;
+        SiteScriptId = null; SiteScriptHost = ""; SiteScript = null; SiteScriptTask = null;
+        Loading = Audible = Suspended = Readerable = ReducedMotion = GotHello = false;
+        HiddenSince = DateTime.UtcNow;
+    }
 
     public bool IsNewTab => Url.Length == 0 || Url.StartsWith(Pluma.UI.MainForm.NewTabUrl, StringComparison.Ordinal);
     public string Host => Uri.TryCreate(Url, UriKind.Absolute, out var u) ? u.Host : "";

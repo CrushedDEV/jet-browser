@@ -47,10 +47,10 @@ public sealed partial class MainForm : Form
     bool _draggingTab;
     int _vScroll;
 
-    Font _fTab = null!, _fUrl = null!, _fBadge = null!, _fSmall = null!, _fGlyphS = null!;
+    Font _fTab = null!, _fUrl = null!, _fBadge = null!, _fSmall = null!, _fGlyphS = null!, _fMenu = null!;
     readonly TextBox _url;
     bool _editing, _suppressComplete;
-    readonly System.Windows.Forms.Timer _spinTimer = new() { Interval = 33 };
+    readonly System.Windows.Forms.Timer _spinTimer = new() { Interval = 16 };
     float _spinAngle;
 
     Tab? ActiveTab => _active >= 0 && _active < _tabs.Count ? _tabs[_active] : null;
@@ -62,25 +62,22 @@ public sealed partial class MainForm : Form
     bool VCollapsed => Store.Settings.VerticalCollapsed;
     bool ChromeHidden => _fullscreen || (Store.Settings.Compact && !_compactReveal);
 
-    public MainForm(string? startUrl, bool isPrivate = false)
+    public MainForm(string? startUrl, bool isPrivate = false, Session? restore = null)
     {
         Program.Trace("ctor: inicio");
         _startUrl = startUrl;
         IsPrivate = isPrivate;
+        _restore = restore;
         Theme.Apply();
         Text = isPrivate ? "Jet — ventana privada" : "Jet";
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Icon = _appIcon ??= Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Theme.Content;
         StartPosition = FormStartPosition.Manual;
         MinimumSize = new Size(S(520), S(320));
         KeyPreview = true;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-        var area = Screen.PrimaryScreen!.WorkingArea;
-        var w = Math.Min(S(1280), area.Width - S(80));
-        var h = Math.Min(S(820), area.Height - S(60));
-        int off = isPrivate ? S(36) : 0;
-        Bounds = new Rectangle(area.X + (area.Width - w) / 2 + off, area.Y + (area.Height - h) / 2 + off, w, h);
+        PlaceWindow();
 
         _url = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Omnibox, ForeColor = Theme.Text, Visible = false, TabStop = false };
         _url.KeyDown += Url_KeyDown;
@@ -88,7 +85,7 @@ public sealed partial class MainForm : Form
         _url.LostFocus += (_, _) => { if (_editing && !_url.Focused) EndEdit(); };
         Controls.Add(_url);
 
-        _spinTimer.Tick += (_, _) => { _spinAngle = (_spinAngle + 18) % 360; InvalidateTabs(); };
+        _spinTimer.Tick += (_, _) => { _spinAngle = (_spinAngle + 9) % 360; InvalidateSpinners(); };
         Program.WindowOpened();
         FormClosed += (_, _) => Program.WindowClosed();
         ApplyDensity();
@@ -107,6 +104,8 @@ public sealed partial class MainForm : Form
         };
     }
 
+    bool _wasMaximized;
+    static Icon? _appIcon;
     static string? _family;
     static string ResolveFamily()
     {
@@ -136,6 +135,7 @@ public sealed partial class MainForm : Form
         _fSmall = new Font(family, Sf(12f), GraphicsUnit.Pixel);
         _fBadge = new Font("Segoe UI", Sf(9.5f), FontStyle.Bold, GraphicsUnit.Pixel);
         _fGlyphS = new Font(GlyphFont.FontFamily, Sf(12f), GraphicsUnit.Pixel);
+        _fMenu = new Font(family, Sf(13), GraphicsUnit.Pixel); // un menú abierto conserva la anterior: la recoge el sistema
         _url.Font = _fUrl;
     }
 
@@ -166,16 +166,20 @@ public sealed partial class MainForm : Form
         // Minimizada: las vistas pasan a "ocultas". Chromium deja de dibujarlas, frena sus
         // temporizadores y, si suena un vídeo, deja de decodificar la imagen (el audio sigue).
         bool min = WindowState == FormWindowState.Minimized;
+        if (!min) _wasMaximized = WindowState == FormWindowState.Maximized;
         foreach (var t in ShownTabs())
             if (t.Controller is { } ctl && ctl.IsVisible == min) ctl.IsVisible = !min;
+        if (min && _openPanel != null && _panelViews.TryGetValue(_openPanel.Url, out var pv) && pv.ctl != null) pv.ctl.IsVisible = false;
         if (!min) LayoutChrome();
+        UpdateSpinner();
+        SessionChanged(); // el tamaño y la posición también se recuerdan
     }
 
     // ------------------------------------------------------------------ disposición
 
     void LayoutChrome()
     {
-        if (_fTab == null) return;
+        if (_fTab == null || WindowState == FormWindowState.Minimized) return; // minimizada no hay nada que colocar
         var st = Store.Settings;
         int W = ClientSize.Width, H = ClientSize.Height;
         int top = 0, b = S(BtnSize);
@@ -297,11 +301,15 @@ public sealed partial class MainForm : Form
 
     // ------------------------------------------------------------------ pintado
 
+    Rectangle _clip; // lo que toca repintar: el resto ni se dibuja
+    bool Dirty(RectangleF r) => _clip.IntersectsWith(Rectangle.Inflate(Rectangle.Round(r), S(4), S(4)));
+
     protected override void OnPaintBackground(PaintEventArgs e) { }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        _clip = e.ClipRectangle;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
@@ -377,15 +385,18 @@ public sealed partial class MainForm : Form
     void PaintStrip(Graphics g)
     {
         PaintSpaceButton(g);
-        foreach (var (gid, r) in _groupChips) PaintGroupChip(g, gid, r);
+        var clip = g.Clip;
+        if (_stripOverflow) g.SetClip(_rTabsClip, CombineMode.Intersect); // muchas pestañas: la tira se desplaza y no pisa los botones
+        foreach (var (gid, r) in _groupChips) if (Dirty(r)) PaintGroupChip(g, gid, r);
         var vis = _visible;
         for (int i = 0; i < vis.Count; i++)
         {
             var t = vis[i];
-            if (t == ActiveTab || t.Bounds.Width <= 0) continue;
+            if (t == ActiveTab || t.Bounds.Width <= 0 || !Dirty(t.Bounds)) continue;
             PaintTab(g, t, vis.Count > i + 1 ? vis[i + 1] : null);
         }
-        if (ActiveTab is { } a && a.Bounds.Width > 0 && vis.Contains(a)) PaintTab(g, a, null); // la activa encima (por si se arrastra)
+        if (ActiveTab is { } a && a.Bounds.Width > 0 && vis.Contains(a) && (_draggingTab || Dirty(a.Bounds))) PaintTab(g, a, null); // la activa encima (por si se arrastra)
+        g.Clip = clip;
 
         var nb = _rNewTab;
         if (_hover.Kind == HitKind.NewTab) FillRound(g, nb, Theme.Hover, nb.Height / 2f);
@@ -473,6 +484,7 @@ public sealed partial class MainForm : Form
             g.InterpolationMode = old;
         }
         else if (t.IsNewTab) Icons.Logo(g, iconR);
+        else if (SavedIcon(t.Host) is { } saved) g.DrawImage(saved, iconR); // dormida desde la sesión anterior
         else Icons.Globe(g, iconR, Theme.TextDim);
         if (t.Pinned && (t.Audible || t.Muted))
             Icons.Speaker(g, new RectangleF(iconR.Right - Sf(6), iconR.Bottom - Sf(6), Sf(9), Sf(9)), Theme.Icon, t.Muted);
@@ -528,7 +540,7 @@ public sealed partial class MainForm : Form
         foreach (var (gid, r) in _groupChips) PaintGroupRow(g, gid, r);
         foreach (var t in _visible)
         {
-            if (t.Bounds.Height <= 0) continue;
+            if (t.Bounds.Height <= 0 || !(Dirty(t.Bounds) || (_draggingTab && t == ActiveTab))) continue;
             PaintVTab(g, t);
         }
         // "+ Nueva pestaña"
@@ -701,7 +713,7 @@ public sealed partial class MainForm : Form
         if (!_rStar.IsEmpty)
         {
             if (_hover.Kind == HitKind.Star) FillRound(g, _rStar, Theme.Hover, _rStar.Height / 2f);
-            bool saved = t != null && Store.FindBookmark(t.Url) != null;
+            bool saved = t != null && Store.IsBookmarked(t.Url);
             Glyph(g, saved ? G.StarFill : G.Star, _rStar, saved ? Theme.Accent : Theme.Icon);
         }
 
@@ -823,6 +835,18 @@ public sealed partial class MainForm : Form
         foreach (var r in new[] { _rStrip, _rToolbar, _rBar, _rVTabs, _rPanelBar })
             if (!r.IsEmpty) Invalidate(r);
     }
+    /// <summary>Solo los iconos que giran, no toda la tira.</summary>
+    void InvalidateSpinners()
+    {
+        int m = S(34);
+        foreach (var t in _visible)
+        {
+            if (!t.Loading || t.IsNewTab || t.Bounds.IsEmpty) continue;
+            var r = Rectangle.Round(t.Bounds);
+            if (!t.Pinned && r.Width >= S(64)) r.Width = m;
+            Invalidate(r);
+        }
+    }
     void InvalidateTabs() { if (!_rStrip.IsEmpty) Invalidate(_rStrip); if (!_rVTabs.IsEmpty) Invalidate(_rVTabs); }
     void InvalidateToolbar() { if (!_rToolbar.IsEmpty) Invalidate(_rToolbar); }
 
@@ -838,7 +862,7 @@ public sealed partial class MainForm : Form
             if (_rMin.Contains(p)) return new(HitKind.Min);
             if (_rNewTab.Contains(p)) return new(HitKind.NewTab);
             if (_rSpaceBtn.Contains(p)) return new(HitKind.Space, -1);
-            foreach (var (gid, r) in _groupChips) if (r.Contains(p)) return new(HitKind.Group, gid);
+            foreach (var (gid, r) in _groupChips) if (r.Contains(p) && (!_stripOverflow || _rTabsClip.Contains(p))) return new(HitKind.Group, gid);
             var th = HitTabs(p);
             return th.Kind != HitKind.None ? th : new(HitKind.Caption);
         }
@@ -892,6 +916,7 @@ public sealed partial class MainForm : Form
 
     Hit HitTabs(Point p)
     {
+        if (Horizontal && _stripOverflow && !_rTabsClip.Contains(p)) return default;
         foreach (var t in _visible)
         {
             if (!t.Bounds.Contains(p)) continue;
@@ -967,7 +992,7 @@ public sealed partial class MainForm : Form
         _swallowClick = Environment.TickCount64 - _overlayClosedAt < 300 ? h : default;
         if (e.Button == MouseButtons.Middle)
         {
-            if (h.Kind is HitKind.Tab or HitKind.TabClose) CloseTab(h.Index);
+            if (h.Kind is HitKind.Tab or HitKind.TabClose or HitKind.TabAudio) CloseTab(h.Index);
             else if (h.Kind == HitKind.Bookmark) OpenBookmarkItem(h.Index, newTab: true);
             return;
         }
@@ -1089,13 +1114,15 @@ public sealed partial class MainForm : Form
     {
         if (!_editing) return;
         _editing = false;
+        HideSuggestions();
         _url.Visible = false;
         InvalidateToolbar();
     }
 
     void Url_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyCode is Keys.Back or Keys.Delete) _suppressComplete = true;
+        if (SuggestionKey(e)) { e.Handled = e.SuppressKeyPress = true; return; }
+        if (e.KeyCode is Keys.Back or Keys.Delete) _deleting = true; // al borrar no se vuelve a completar
         if (e.KeyCode == Keys.Enter)
         {
             e.SuppressKeyPress = true;
@@ -1116,32 +1143,20 @@ public sealed partial class MainForm : Form
 
     void Url_TextChanged(object? sender, EventArgs e)
     {
-        if (_suppressComplete) { _suppressComplete = false; return; }
-        if (_url.SelectionStart != _url.TextLength) return;
+        if (_suppressComplete) return;
+        if (_deleting || _url.SelectionStart != _url.TextLength) { _deleting = false; UpdateSuggestions(); return; }
         var typed = _url.Text;
         var completion = IsPrivate ? null : Store.Complete(typed);
         if (completion != null && completion.Length > typed.Length && completion.StartsWith(typed, StringComparison.OrdinalIgnoreCase))
         {
             _suppressComplete = true;
             _url.Text = typed + completion[typed.Length..];
+            _suppressComplete = false;
             _url.Select(typed.Length, completion.Length - typed.Length);
         }
+        UpdateSuggestions();
     }
-
-    string? Resolve(string input)
-    {
-        var s = input.Trim();
-        if (s.Length == 0) return null;
-        if (s.StartsWith("jet://", StringComparison.OrdinalIgnoreCase))
-            return "https://jet.local/" + s[8..].Trim('/') + ".html";
-        bool hasScheme = s.Contains("://") || s.StartsWith("about:") || s.StartsWith("edge:") || s.StartsWith("file:") || s.StartsWith("data:");
-        if (hasScheme) return s;
-        bool looksLikeHost = !s.Contains(' ') &&
-            (s.StartsWith("localhost") || System.Text.RegularExpressions.Regex.IsMatch(s, @"^[\w\-\.]+\.[a-z]{2,}(:\d+)?(/.*)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-             || System.Net.IPAddress.TryParse(s.Split('/')[0].Split(':')[0], out _));
-        if (looksLikeHost) return (s.StartsWith("localhost") || char.IsDigit(s[0]) ? "http://" : "https://") + s;
-        return SearchUrl(s);
-    }
+    bool _deleting;
 
     static string SearchUrl(string s)
     {
@@ -1159,7 +1174,7 @@ public sealed partial class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (HandleShortcut(keyData)) return true;
+        if (HandleShortcut(keyData) || HandleEngineKey(keyData)) return true;
         return base.ProcessCmdKey(ref msg, keyData);
     }
 }

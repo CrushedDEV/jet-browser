@@ -10,9 +10,12 @@
 - **Modo oscuro** para todas las webs, **modo ligero** para YouTube y Twitch.
 - **Personalizable**: temas, pestañas verticales, espacios, vista dividida, paleta de comandos
   (Ctrl+K), atajos y gestos, panel lateral, extensiones de la Chrome Web Store…
+- **Cómodo**: sugerencias al escribir, sesión que se recupera aunque se vaya la luz, varias ventanas,
+  capturas, modo lectura, vídeo flotante, notas y sincronización con una carpeta tuya.
+- **Privado**: Jet no recoge ningún dato tuyo. Lo que escribes en la barra no sale del equipo hasta que pulsas Intro.
 
-> **Licencia:** el código es público para revisarlo y proponer mejoras, pero **no es código abierto**:
-> todos los derechos reservados. Lee [LICENSE](LICENSE) y [CONTRIBUTING.md](CONTRIBUTING.md).
+> **In English:** Jet is a fast, light, ad-free web browser for Windows, built with C# on WebView2 and
+> Brave's adblock engine. The interface is in Spanish. Free software under the GPL-3.0; pull requests welcome.
 
 ## Compilar
 
@@ -43,3 +46,16 @@ Ejecuta `dist/Jet.exe`. Para probar sin tocar tu perfil normal: `$env:PLUMA_HOME
 | `native/adblock-ffi` | Puente en Rust con adblock-rust. |
 | `tools` | Herramientas de compilación de filtros. |
 | `marca/jet/final` | Logo, iconos y guía de marca. |
+
+## Contribuir
+
+Los pull requests son bienvenidos: lee [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licencia
+
+Copyright © 2026 CrushedDEV y quienes contribuyen a Jet.
+
+Jet es software libre: puedes redistribuirlo y modificarlo según los términos de la
+[Licencia Pública General de GNU, versión 3](LICENSE). Si distribuyes una versión modificada, tienes
+que publicar también su código con esta misma licencia. Se ofrece **sin ninguna garantía**.
+Los componentes de terceros conservan sus licencias: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

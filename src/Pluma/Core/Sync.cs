@@ -16,7 +16,18 @@ public static class Sync
     static readonly string[] MachineKeys =
     [
         "totalBlocked", "filtersUpdated", "extUpdated", "perfHwDecode", "perfHwDecodeEngine", "syncFolder", "ntpImage", "extUnpinned",
+        "importRepaired", "welcomeDone",
     ];
+
+    /// <summary>Marcadores, notas y ajustes viven en el hilo de la interfaz: se leen y cambian siempre en él.</summary>
+    public static SynchronizationContext? Ui { get; set; }
+    static T OnUi<T>(Func<T> f)
+    {
+        if (Ui == null || SynchronizationContext.Current == Ui) return f();
+        T result = default!; Exception? error = null;
+        Ui.Send(_ => { try { result = f(); } catch (Exception ex) { error = ex; } }, null);
+        return error == null ? result : throw new InvalidOperationException(error.Message, error);
+    }
 
     static string StatePath => Paths.File("sync.json");
     public static DateTime LastRun { get; private set; }
@@ -36,16 +47,16 @@ public static class Sync
             int pulled = 0, pushed = 0;
             foreach (var name in new[] { "marcadores.json", "notas.json", "ajustes.json", "reglas.txt" })
             {
-                var local = ReadLocal(name);
+                var local = OnUi(() => ReadLocal(name));
                 var remotePath = Path.Combine(dir, name);
                 var remote = File.Exists(remotePath) ? await File.ReadAllBytesAsync(remotePath) : null;
                 string lh = Hash(local), rh = remote == null ? "" : Hash(remote), last = state[name]?.GetValue<string>() ?? "";
                 if (lh == rh) { state[name] = lh; continue; }
                 if (remote == null || rh == last) { await File.WriteAllBytesAsync(remotePath, local); state[name] = lh; pushed++; continue; }
-                if (lh == last || local.Length == 0) { ApplyLocal(name, remote); state[name] = rh; pulled++; continue; }
+                if (lh == last || local.Length == 0) { OnUi(() => { ApplyLocal(name, remote); return true; }); state[name] = rh; pulled++; continue; }
                 // Cambios en los dos equipos: mezcla.
                 var merged = Merge(name, local, remote);
-                ApplyLocal(name, merged);
+                OnUi(() => { ApplyLocal(name, merged); return true; });
                 await File.WriteAllBytesAsync(remotePath, merged);
                 state[name] = Hash(merged);
                 pulled++; pushed++;
